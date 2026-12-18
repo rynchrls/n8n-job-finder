@@ -2,8 +2,7 @@
 
 A set of 10 n8n workflows that find remote developer jobs for me every morning. They search job boards, company career pages and community posts, use AI to check each job against my resume, and deliver the best matches to a Google Sheet and my inbox. The search I used to do by hand now runs on its own every day.
 
-<!-- Add a screenshot of the main workflow canvas here -->
-<!-- ![Remote Job Finder canvas](screenshots/remote-job-finder.png) -->
+![Remote Job Finder canvas](screenshots/workflow.png)
 
 ## How it works
 
