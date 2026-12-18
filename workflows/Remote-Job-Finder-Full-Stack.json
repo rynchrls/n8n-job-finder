@@ -1,0 +1,1051 @@
+{
+  "name": "Remote Job Finder (Full Stack)",
+  "description": "Daily 7:47 AM: pulls jobs from Remote OK, Remotive, We Work Remotely, Himalayas, Jobicy, Working Nomads and Arbeitnow; keeps ≤7-day remote roles open to PH in Ryan's stack; AI fit check; adds matches to the Remote Boards tab.",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "47 7 * * *"
+            }
+          ]
+        }
+      },
+      "id": "8a9ec781-1c61-46d6-b6aa-72f43903b306",
+      "name": "Every Morning",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        48,
+        656
+      ]
+    },
+    {
+      "parameters": {
+        "url": "https://remoteok.com/api",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "User-Agent",
+              "value": "Mozilla/5.0 (personal job tracker; n8n)"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "52ccee9b-c263-42cc-8076-6c96ae458725",
+      "name": "Remote OK",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        304,
+        256
+      ],
+      "executeOnce": true,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Remote OK returns an array; the first element is a legal notice (no \"position\").\n// Terms: credit Remote OK and link to the listing's remoteok.com URL (we store `url`).\nconst out = [];\nfor (const item of $input.all()) {\n  const j = item.json;\n  if (!j || !j.id || !j.position) continue;\n  const min = Number(j.salary_min) || 0;\n  const max = Number(j.salary_max) || 0;\n  out.push({\n    json: {\n      jobId: `remoteok:${j.id}`,\n      source: 'Remote OK',\n      title: String(j.position || '').trim(),\n      company: String(j.company || '').trim(),\n      location: String(j.location || '').trim(),\n      salary: min || max ? `$${min.toLocaleString()}–$${max.toLocaleString()}` : '',\n      tags: Array.isArray(j.tags) ? j.tags.join(', ') : '',\n      description: String(j.description || ''),\n      posted: j.epoch ? new Date(Number(j.epoch) * 1000).toISOString() : (j.date || ''),\n      url: j.url || `https://remoteok.com/remote-jobs/${j.id}`,\n    },\n  });\n}\nreturn out;\n"
+      },
+      "id": "fd880950-eed7-4efd-b097-182d824d3318",
+      "name": "Normalize Remote OK",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        560,
+        256
+      ],
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "url": "https://remotive.com/api/remote-jobs?category=software-dev",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "User-Agent",
+              "value": "Mozilla/5.0 (personal job tracker; n8n)"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "2a28adaf-215e-4f0b-a779-334a810f338d",
+      "name": "Remotive",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        304,
+        496
+      ],
+      "executeOnce": true,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Remotive returns { jobs: [...] }. Terms: credit Remotive and link to the job URL.\nconst out = [];\nfor (const item of $input.all()) {\n  const j = item.json || {};\n  const jobs = Array.isArray(j.jobs) ? j.jobs : (j.id && j.title ? [j] : []);\n  for (const r of jobs) {\n    out.push({\n      json: {\n        jobId: `remotive:${r.id}`,\n        source: 'Remotive',\n        title: String(r.title || '').trim(),\n        company: String(r.company_name || '').trim(),\n        location: String(r.candidate_required_location || '').trim(),\n        salary: String(r.salary || '').trim(),\n        tags: Array.isArray(r.tags) ? r.tags.join(', ') : '',\n        description: String(r.description || ''),\n        posted: r.publication_date || '',\n        url: r.url || '',\n      },\n    });\n  }\n}\nreturn out;\n"
+      },
+      "id": "2f1bc919-1e1a-45ca-8454-32695c673d88",
+      "name": "Normalize Remotive",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        560,
+        496
+      ],
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "jsCode": "return [\n  'https://weworkremotely.com/categories/remote-full-stack-programming-jobs.rss',\n  'https://weworkremotely.com/categories/remote-front-end-programming-jobs.rss',\n  'https://weworkremotely.com/categories/remote-back-end-programming-jobs.rss',\n].map((url) => ({ json: { url } }));\n"
+      },
+      "id": "3e5ebc25-d8ee-45b6-aa2b-7775b7a5de1f",
+      "name": "WWR Feeds",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        304,
+        736
+      ]
+    },
+    {
+      "parameters": {
+        "url": "={{ $json.url }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "User-Agent",
+              "value": "Mozilla/5.0 (personal job tracker; n8n)"
+            }
+          ]
+        },
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "text"
+            }
+          }
+        }
+      },
+      "id": "c520b147-b635-4587-a9a4-83b94809f589",
+      "name": "We Work Remotely",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        560,
+        736
+      ],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "// We Work Remotely now asks you to create an account before it shows the apply link,\n// so its jobs are skipped. To turn it back on, restore this node's code from the workflow history.\nreturn [];\n"
+      },
+      "id": "aa7c0deb-c5a5-4202-ac15-1b570b7d5e38",
+      "name": "Normalize WWR",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        816,
+        736
+      ],
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "jsCode": "// One Himalayas search per keyword. Keep this list short: unkeyed calls share a public rate limit.\nreturn ['full stack', 'react', 'react native', 'node', 'python', 'svelte']\n  .map((q) => ({ json: { q } }));\n"
+      },
+      "id": "6a8cf43c-a6df-4d3f-9676-2476f8c7f06e",
+      "name": "Himalayas Searches",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        304,
+        976
+      ]
+    },
+    {
+      "parameters": {
+        "url": "=https://himalayas.app/jobs/api/search?q={{ encodeURIComponent($json.q) }}&country=PH&sort=recent&page=1",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "User-Agent",
+              "value": "Mozilla/5.0 (personal job tracker; n8n)"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "b227e7c7-20bf-435b-a7f9-e338d1bae7d2",
+      "name": "Himalayas",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        560,
+        976
+      ],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Himalayas returns { jobs: [...] }.\n// Terms: credit Himalayas, and every Apply link must be `applicationLink` (we store it as URL).\nconst toIso = (v) => {\n  if (v === undefined || v === null || v === '') return '';\n  const n = Number(v);\n  if (!Number.isNaN(n)) return new Date(n < 1e12 ? n * 1000 : n).toISOString();\n  const d = new Date(v);\n  return Number.isNaN(d.getTime()) ? '' : d.toISOString();\n};\nconst flat = (v) => (Array.isArray(v) ? v.map((x) => (typeof x === 'string' ? x : x?.name || '')).filter(Boolean).join(', ') : String(v || ''));\n\nconst out = [];\nfor (const item of $input.all()) {\n  const j = item.json || {};\n  const jobs = Array.isArray(j.jobs) ? j.jobs : (j.title && j.companyName ? [j] : []);\n  for (const h of jobs) {\n    const min = Number(h.minSalary) || 0;\n    const max = Number(h.maxSalary) || 0;\n    const cur = h.currency || 'USD';\n    out.push({\n      json: {\n        jobId: `himalayas:${h.guid || h.applicationLink}`,\n        source: 'Himalayas',\n        title: String(h.title || '').trim(),\n        company: String(h.companyName || '').trim(),\n        location: flat(h.locationRestrictions) || 'Worldwide',\n        salary: min || max ? `${cur} ${min.toLocaleString()}–${max.toLocaleString()}${h.salaryPeriod ? ' / ' + h.salaryPeriod : ''}` : '',\n        tags: [flat(h.categories), flat(h.seniority)].filter(Boolean).join(', '),\n        description: String(h.excerpt || '') + ' ' + String(h.description || ''),\n        posted: toIso(h.pubDate),\n        url: h.applicationLink || '',\n      },\n    });\n  }\n}\nreturn out;\n"
+      },
+      "id": "f9123056-54ce-4bcf-9160-3081d93ab242",
+      "name": "Normalize Himalayas",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        816,
+        976
+      ],
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "content": "## Remote job finder\nRuns daily at 7:47 AM Manila time.\n\nSources: Remote OK, Remotive, We Work Remotely, Himalayas, Jobicy, Working Nomads, Arbeitnow.\n\n1. **Rules Filter**: last 7 days, your resume skills, drops jobs whose title names an out-of-scope main stack.\n2. **AI Fit Check**: OpenAI reads each post against your resume (required vs nice-to-have).\n3. **Apply AI Verdict**: keeps fit score 60+ and writes to the sheet.\n\nSources are credited in the Source column with links to each board's own listing.",
+        "height": 220,
+        "width": 420
+      },
+      "id": "a92c2ce8-0884-4cb8-9c86-64504576d7bf",
+      "name": "Note",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "numberInputs": 8
+      },
+      "id": "0b3b07ea-8257-4735-95b5-eb7477b8be5f",
+      "name": "Merge Sources",
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3,
+      "position": [
+        1088,
+        624
+      ]
+    },
+    {
+      "parameters": {
+        "documentId": {
+          "__rl": true,
+          "value": "YOUR_GOOGLE_SHEET_ID",
+          "mode": "list",
+          "cachedResultName": "Job tracker"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": 1404945502,
+          "mode": "list",
+          "cachedResultName": "Job Tracker headers"
+        },
+        "options": {}
+      },
+      "id": "be5ad3be-24da-4635-aa74-6d3c243ce5a6",
+      "name": "Read Tracker",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        1344,
+        624
+      ],
+      "executeOnce": true,
+      "alwaysOutputData": true,
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "",
+          "name": "YOUR googleSheetsOAuth2Api credential"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// ===== Step 1: rules. Cheap checks before the AI looks at anything =====\nconst MAX_AGE_DAYS = 7;          // only jobs posted in the last week\nconst STRICT_LOCATION = true;    // keep only jobs open to PH / APAC / worldwide\nconst MIN_SKILL_HITS = 2;        // at least this many of your skills must appear in the post\nconst MAX_AI_JOBS = 40;          // cap on AI checks per run (best rule matches go first)\n\n// Your stack, from your resume. Label -> phrases.\nconst MY_SKILLS = {\n  'TypeScript': ['typescript'], 'JavaScript': ['javascript'], 'Python': ['python'],\n  'React': ['react', 'reactjs', 'react.js'], 'Next.js': ['next.js', 'nextjs'],\n  'Node.js': ['node', 'node.js', 'nodejs'], 'Express': ['express.js', 'expressjs'],\n  'FastAPI': ['fastapi'], 'SvelteKit': ['sveltekit', 'svelte'],\n  'React Native': ['react native', 'react-native'], 'Expo': ['expo'],\n  'MongoDB': ['mongodb', 'mongo', 'mern'], 'Supabase': ['supabase'],\n  'PostgreSQL': ['postgres', 'postgresql'], 'Prisma': ['prisma'], 'SQLAlchemy': ['sqlalchemy'],\n  'Redis': ['redis'], 'GraphQL': ['graphql'], 'AWS': ['aws', 'ec2', 's3', 'lambda'],\n  'Serverless': ['serverless'], 'Docker': ['docker'], 'CI/CD': ['github actions', 'ci/cd'],\n  'Stripe': ['stripe'], 'Vercel': ['vercel'],\n};\n// Core languages/frameworks you don't have. In the TITLE they mean the main stack -> drop.\n// In the description they are only flagged, and the AI decides if they are required or a plus.\nconst OUT_OF_SCOPE = {\n  'Java': [/\\bjava\\b(?!\\s*script)/i, /\\bspring( boot)?\\b/i], 'Go': [/\\bgolang\\b/i, /\\bgo\\b(?=\\s*(\\/|,|\\)|developer|engineer|backend|services|microservices|experience))/i],\n  'Ruby/Rails': [/\\bruby\\b/i, /\\brails\\b/i], 'PHP/Laravel': [/\\bphp\\b/i, /\\blaravel\\b/i, /\\bsymfony\\b/i],\n  '.NET/C#': [/\\.net\\b/i, /\\bc#/i, /\\basp\\.net\\b/i], 'Angular': [/\\bangular\\b/i], 'Vue': [/\\bvue(\\.js|js)?\\b/i, /\\bnuxt\\b/i],\n  'Flutter': [/\\bflutter\\b/i, /\\bdart\\b/i], 'Swift (native iOS)': [/\\bswift(ui)?\\b/i], 'Kotlin (native Android)': [/\\bkotlin\\b/i],\n  'Rust': [/\\brust\\b/i], 'Scala': [/\\bscala\\b/i], 'Elixir': [/\\belixir\\b/i, /\\bphoenix\\b/i], 'C++': [/c\\+\\+/i],\n  'Django': [/\\bdjango\\b/i], 'Salesforce': [/\\bsalesforce\\b/i, /\\bapex\\b/i],\n};\nconst ROLE = /\\b(developer|engineer|programmer|dev|architect)\\b/i;\nconst NOT_ROLE = /\\b(manager|director|recruit\\w*|sales|designer|marketing|intern(ship)?|support|qa|tester|teacher|tutor|trainer|instructor|annotat\\w*|data engineer|devops|sre|machine learning|ml engineer)\\b/i;\nconst LOCATION_OK = /(worldwide|anywhere|global|philippines|\\bph\\b|asia|apac|south[- ]?east asia|\\bsea\\b|gmt\\s?\\+\\s?8|utc\\s?\\+\\s?8|^remote$)/i;\n// ========================================================\n\nconst esc = (s) => s.replace(/[.*+?^${}()|[\\]\\\\]/g, '\\\\$&');\nconst SKILL_RE = Object.entries(MY_SKILLS).map(([label, words]) => [\n  label, new RegExp(`(^|[^a-z0-9])(${words.map(esc).join('|')})(?![a-z0-9])`, 'i'),\n]);\nconst strip = (html) => String(html || '').replace(/<[^>]+>/g, ' ').replace(/&nbsp;/g, ' ').replace(/\\s+/g, ' ').trim();\nconst norm = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();\nconst findOut = (text) => Object.entries(OUT_OF_SCOPE).filter(([, res]) => res.some((re) => re.test(text))).map(([k]) => k);\n\n// Jobs already in the sheet\nconst seenIds = new Set();\nconst seenKeys = new Set();\nfor (const r of $input.all()) {\n  const row = r.json || {};\n  if (row['Job ID']) seenIds.add(String(row['Job ID']));\n  if (row['Company'] || row['Title']) seenKeys.add(`${norm(row['Company'])}|${norm(row['Title'])}`);\n}\n\nconst now = Date.now();\nconst out = [];\nfor (const item of $('Merge Sources').all()) {\n  const j = item.json || {};\n  if (!j.jobId || !j.title) continue;\n\n  const key = `${norm(j.company)}|${norm(j.title)}`;\n  if (seenIds.has(j.jobId) || seenKeys.has(key)) continue;\n\n  // Posted within the last week (jobs with no date are kept for the AI to judge)\n  if (j.posted) {\n    const t = new Date(j.posted).getTime();\n    if (!Number.isNaN(t) && now - t > MAX_AGE_DAYS * 86400000) continue;\n  }\n  if (!ROLE.test(j.title) || NOT_ROLE.test(j.title)) continue;\n\n  const loc = String(j.location || '').trim();\n  // \"Anywhere in the World · Colombia\" means Colombia only, so judge the specific part\n  const parts = loc.split('·').map((p) => p.trim()).filter(Boolean);\n  const specific = parts.length > 1 ? parts.filter((p) => !/anywhere|worldwide|global/i.test(p)).join(' ') : loc;\n  if (STRICT_LOCATION && specific !== '' && !LOCATION_OK.test(specific)) continue;\n\n  // Main stack out of scope? An out-of-scope language in the title means it is the main stack.\n  const titleOut = findOut(j.title);\n  if (titleOut.length) continue;\n\n  const desc = strip(j.description);\n  const body = `${j.tags} ${desc}`;\n  const titleHits = SKILL_RE.filter(([, re]) => re.test(j.title)).map(([l]) => l);\n  const bodyHits = SKILL_RE.filter(([, re]) => !re.test(j.title) && re.test(body)).map(([l]) => l);\n  const hits = [...titleHits, ...bodyHits];\n  const generic = /full[- ]?stack|front[- ]?end|back[- ]?end|software|web|mobile|application/i.test(j.title);\n  if (hits.length < MIN_SKILL_HITS) continue;\n  if (!titleHits.length && !generic) continue;\n\n  seenIds.add(j.jobId);\n  seenKeys.add(key);\n  out.push({\n    json: {\n      ...j,\n      location: loc,\n      description: desc.slice(0, 6000),\n      ruleScore: titleHits.length * 3 + bodyHits.length,\n      ruleSkills: hits,\n      outOfScopeMentions: findOut(body),\n    },\n  });\n}\n\nout.sort((a, b) => b.json.ruleScore - a.json.ruleScore);\nreturn out.slice(0, MAX_AI_JOBS);\n"
+      },
+      "id": "4fac3bf2-10f2-4086-b382-042f61a60093",
+      "name": "Rules Filter",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1600,
+        624
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "https://docs.google.com/spreadsheets/d/YOUR_GOOGLE_SHEET_ID/edit?usp=sharing",
+          "mode": "url"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": 1404945502,
+          "mode": "list",
+          "cachedResultName": "Job Tracker headers"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {},
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "Date Found",
+              "displayName": "Date Found",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Source",
+              "displayName": "Source",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Title",
+              "displayName": "Title",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Company",
+              "displayName": "Company",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Location",
+              "displayName": "Location",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Salary",
+              "displayName": "Salary",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Tags",
+              "displayName": "Tags",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Posted",
+              "displayName": "Posted",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Match Score",
+              "displayName": "Match Score",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Matched On",
+              "displayName": "Matched On",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "URL",
+              "displayName": "URL",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Job ID",
+              "displayName": "Job ID",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Status",
+              "displayName": "Status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Notes",
+              "displayName": "Notes",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "id": "9a5cbe7c-d80e-4d37-9be4-cc4eeaf16708",
+      "name": "Add New Jobs",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        2368,
+        624
+      ],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "",
+          "name": "YOUR googleSheetsOAuth2Api credential"
+        }
+      }
+    },
+    {
+      "id": "39a64883-edd4-4b78-8653-b7d8b188cf33",
+      "name": "AI Fit Check",
+      "type": "@n8n/n8n-nodes-langchain.openAi",
+      "typeVersion": 2.3,
+      "position": [
+        1856,
+        624
+      ],
+      "parameters": {
+        "modelId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "gpt-4o-mini"
+        },
+        "operation": "response",
+        "options": {
+          "instructions": "You screen remote job posts for one candidate and decide if his resume fits the job's tech stack.\n\nCandidate: Ryan, Full Stack Web & Mobile Developer, about 3 years of professional experience, based in the Philippines, works remotely.\nSkills from his resume: TypeScript, JavaScript, Python, HTML, CSS, React, Next.js, Node.js, Express.js, FastAPI, SvelteKit, React Native (Expo), MongoDB, Supabase, PostgreSQL, Prisma, SQLAlchemy, Redis, GraphQL, WordPress, AWS (EC2, S3), Serverless, Docker, CI/CD with GitHub Actions, Stripe, Vercel, App Store and Google Play releases, building AI-powered apps.\n\nRules:\n1. Identify the job's MAIN stack: the primary language(s) and framework(s) the person will write every day.\n2. If the main stack is outside his skills (for example a Go, Java, Ruby on Rails, PHP/Laravel, .NET, Angular, Vue, Flutter or native Swift/Kotlin role), decision is \"drop\".\n3. Out-of-scope tech listed only as a plus, nice to have, bonus or familiarity does NOT cause a drop. Put it in nice_to_have_missing.\n4. Put tech that is clearly required but not on his resume in required_missing. One minor required tool (for example a specific CI tool or cloud service) is fine; a required core language or framework he lacks is not.\n5. fit_score 0-100: how well his resume covers the REQUIRED stack. 80+ strong match, 60-79 good match with small gaps, below 60 poor.\n6. decision is \"keep\" only if the main stack is his and fit_score is 60 or more.\n7. Do not judge seniority, salary or location. Only the tech stack.\n8. reason: one short sentence a busy reader can scan.",
+          "maxTokens": 400,
+          "temperature": 0,
+          "textFormat": {
+            "textOptions": {
+              "name": "job_fit",
+              "schema": "{\"type\":\"object\",\"additionalProperties\":false,\"required\":[\"fit_score\",\"decision\",\"main_stack\",\"matched_skills\",\"required_missing\",\"nice_to_have_missing\",\"reason\"],\"properties\":{\"fit_score\":{\"type\":\"integer\"},\"decision\":{\"type\":\"string\",\"enum\":[\"keep\",\"drop\"]},\"main_stack\":{\"type\":\"string\"},\"matched_skills\":{\"type\":\"array\",\"items\":{\"type\":\"string\"}},\"required_missing\":{\"type\":\"array\",\"items\":{\"type\":\"string\"}},\"nice_to_have_missing\":{\"type\":\"array\",\"items\":{\"type\":\"string\"}},\"reason\":{\"type\":\"string\"}}}",
+              "strict": true,
+              "type": "json_schema"
+            }
+          }
+        },
+        "resource": "text",
+        "responses": {
+          "values": [
+            {
+              "content": "=Job title: {{ $json.title }}\nCompany: {{ $json.company }}\nLocation: {{ $json.location }}\nTags: {{ $json.tags }}\nOut-of-scope tech mentioned in the post (decide if required or just a plus): {{ ($json.outOfScopeMentions || []).join(', ') || 'none' }}\n\nJob description:\n{{ $json.description }}",
+              "role": "user",
+              "type": "text"
+            }
+          ]
+        },
+        "simplify": true
+      },
+      "onError": "continueRegularOutput",
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 2000
+    },
+    {
+      "id": "716d9e53-ca13-4907-a934-93f26f793a76",
+      "name": "Apply AI Verdict",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2112,
+        624
+      ],
+      "parameters": {
+        "jsCode": "// ===== Step 3: keep only jobs the AI says fit your resume =====\nconst MIN_FIT = 60;   // AI fit score (0-100) needed to land in the sheet\n\nconst parse = (o) => {\n  // The OpenAI node returns output[].content[].text; the text can be a JSON string or an object.\n  const tryJson = (v) => {\n    if (v && typeof v === 'object' && 'fit_score' in v) return v;\n    if (typeof v !== 'string') return null;\n    try { return JSON.parse(v.replace(/^```(json)?\\s*|\\s*```$/g, '')); } catch { return null; }\n  };\n  for (const part of (o.output || [])) for (const c of (part.content || [])) {\n    const r = tryJson(c.text); if (r) return r;\n  }\n  return tryJson(o.text) || tryJson(o.message?.content) || tryJson(o) || null;\n};\n\nconst jobs = $('Rules Filter').all();\nconst today = new Date().toISOString().slice(0, 10);\nconst out = [];\n\n$input.all().forEach((item, i) => {\n  const j = jobs[i]?.json;\n  if (!j) return;\n  const ai = parse(item.json || {});\n  let score, matched, notes;\n  if (ai) {\n    if (ai.decision !== 'keep' || Number(ai.fit_score) < MIN_FIT) return;\n    score = Number(ai.fit_score);\n    matched = (ai.matched_skills || []).join(', ');\n    const bits = [];\n    if (ai.main_stack) bits.push(`Main stack: ${ai.main_stack}`);\n    if ((ai.required_missing || []).length) bits.push(`Missing (required): ${ai.required_missing.join(', ')}`);\n    if ((ai.nice_to_have_missing || []).length) bits.push(`Nice to have: ${ai.nice_to_have_missing.join(', ')}`);\n    if (ai.reason) bits.push(ai.reason);\n    notes = bits.join(' | ');\n  } else {\n    // AI call failed: keep the job, flagged, so nothing good is silently lost\n    score = j.ruleScore;\n    matched = (j.ruleSkills || []).join(', ');\n    notes = 'AI check failed: review manually';\n  }\n  out.push({\n    json: {\n      'Date Found': today,\n      'Source': j.source,\n      'Title': j.title,\n      'Company': j.company,\n      'Location': j.location || 'Not stated',\n      'Salary': j.salary || '',\n      'Tags': String(j.tags || '').slice(0, 200),\n      'Posted': j.posted ? String(j.posted).slice(0, 10) : '',\n      'Match Score': score,\n      'Matched On': matched,\n      'URL': j.url,\n      'Job ID': j.jobId,\n      'Status': 'New',\n      'Notes': notes.slice(0, 500),\n    },\n  });\n});\n\nout.sort((a, b) => b.json['Match Score'] - a.json['Match Score']);\nreturn out;\n"
+      }
+    },
+    {
+      "id": "96e4a337-9a6c-493b-b1aa-67f186ac6539",
+      "name": "Jobicy Searches",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        304,
+        1216
+      ],
+      "parameters": {
+        "jsCode": "// Jobicy developer jobs in regions you can work from (its keyword filter is loose; the region filter is reliable).\nreturn ['apac', 'philippines', 'anywhere'].map((geo) => ({ json: { geo } }));\n"
+      }
+    },
+    {
+      "id": "f48b4666-d829-445a-a100-c3bf5ff94062",
+      "name": "Jobicy",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        560,
+        1216
+      ],
+      "parameters": {
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "User-Agent",
+              "value": "Mozilla/5.0 (personal job tracker; n8n)"
+            }
+          ]
+        },
+        "options": {
+          "batching": {
+            "batch": {
+              "batchInterval": 1000,
+              "batchSize": 1
+            }
+          }
+        },
+        "sendHeaders": true,
+        "url": "=https://jobicy.com/api/v2/remote-jobs?count=50&industry=dev&geo={{ $json.geo }}"
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "4f5c68e4-26a3-446b-b8e3-2391f2ee3f20",
+      "name": "Normalize Jobicy",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        816,
+        1216
+      ],
+      "parameters": {
+        "jsCode": "// Jobicy returns { jobs: [...] }. Terms: credit Jobicy and link to the job's Jobicy URL (we store it as URL).\nconst strip = (h) => String(h || '').replace(/<[^>]+>/g, ' ').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/\\s+/g, ' ').trim();\nconst out = [];\nconst seen = new Set();\nfor (const item of $input.all()) {\n  for (const j of (item.json.jobs || [])) {\n    if (!j.id || seen.has(j.id)) continue;\n    seen.add(j.id);\n    const min = Number(j.salaryMin || j.annualSalaryMin) || 0;\n    const max = Number(j.salaryMax || j.annualSalaryMax) || 0;\n    out.push({ json: {\n      jobId: `jobicy:${j.id}`, source: 'Jobicy',\n      title: String(j.jobTitle || '').trim(), company: String(j.companyName || '').trim(),\n      location: String(j.jobGeo || '').trim(),\n      salary: min || max ? `${j.salaryCurrency || 'USD'} ${min.toLocaleString()}–${max.toLocaleString()}${j.salaryPeriod ? ' / ' + j.salaryPeriod : ''}` : '',\n      tags: [...(j.jobIndustry || []), ...(j.jobType || []), j.jobLevel].filter(Boolean).join(', '),\n      description: strip(j.jobDescription || j.jobExcerpt).slice(0, 6000),\n      posted: j.pubDate ? new Date(j.pubDate).toISOString() : '',\n      url: j.url || '',\n    } });\n  }\n}\nreturn out;\n"
+      },
+      "alwaysOutputData": true
+    },
+    {
+      "id": "ed1e355b-ead3-4ae9-9b56-3d776061acfa",
+      "name": "Working Nomads",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        304,
+        1456
+      ],
+      "parameters": {
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "User-Agent",
+              "value": "Mozilla/5.0 (personal job tracker; n8n)"
+            }
+          ]
+        },
+        "options": {},
+        "sendHeaders": true,
+        "url": "https://www.workingnomads.com/api/exposed_jobs/"
+      },
+      "onError": "continueRegularOutput",
+      "executeOnce": true
+    },
+    {
+      "id": "7b22a355-22eb-4d06-8ce2-6576c9c00a91",
+      "name": "Normalize Working Nomads",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        560,
+        1456
+      ],
+      "parameters": {
+        "jsCode": "// Working Nomads returns an array (n8n splits it into one item per job).\nconst strip = (h) => String(h || '').replace(/<[^>]+>/g, ' ').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/\\s+/g, ' ').trim();\nconst out = [];\nfor (const item of $input.all()) {\n  const list = Array.isArray(item.json) ? item.json : [item.json];\n  for (const w of list) {\n    if (!w || !w.url || !w.title) continue;\n    const dev = /development|programming|engineer|developer/i.test(`${w.category_name} ${w.title}`);\n    if (!dev) continue;   // skip non-developer categories early\n    out.push({ json: {\n      jobId: `wn:${w.url}`, source: 'Working Nomads',\n      title: String(w.title).trim(), company: String(w.company_name || '').trim(),\n      location: String(w.location || '').trim(),\n      salary: '', tags: [w.category_name, w.tags].filter(Boolean).join(', '),\n      description: strip(w.description).slice(0, 6000),\n      posted: w.pub_date ? new Date(w.pub_date).toISOString() : '',\n      url: w.url,\n    } });\n  }\n}\nreturn out;\n"
+      },
+      "alwaysOutputData": true
+    },
+    {
+      "id": "191b6c88-4fb6-4778-9590-fe16713414e5",
+      "name": "Arbeitnow",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        304,
+        1696
+      ],
+      "parameters": {
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "User-Agent",
+              "value": "Mozilla/5.0 (personal job tracker; n8n)"
+            }
+          ]
+        },
+        "options": {},
+        "sendHeaders": true,
+        "url": "https://www.arbeitnow.com/api/job-board-api"
+      },
+      "onError": "continueRegularOutput",
+      "executeOnce": true
+    },
+    {
+      "id": "6115f3f9-5fe6-4605-a86b-d5dd54d24e48",
+      "name": "Normalize Arbeitnow",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        560,
+        1696
+      ],
+      "parameters": {
+        "jsCode": "// Arbeitnow returns { data: [...] }. Mostly German jobs: keep remote developer roles only.\nconst strip = (h) => String(h || '').replace(/<[^>]+>/g, ' ').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/\\s+/g, ' ').trim();\nconst out = [];\nfor (const item of $input.all()) {\n  for (const a of (item.json.data || [])) {\n    if (!a || a.remote !== true || !a.title) continue;\n    if (!/developer|engineer|entwickler|programmer/i.test(a.title)) continue;\n    out.push({ json: {\n      jobId: `arbeitnow:${a.slug}`, source: 'Arbeitnow',\n      title: String(a.title).trim(), company: String(a.company_name || '').trim(),\n      // Most Arbeitnow 'remote' roles are Germany/EU-only; only call it worldwide if the post says so\n      location: /worldwide|anywhere in the world|work from anywhere|global(ly)? remote/i.test(strip(a.description)) ? 'Remote · Worldwide (per description)' : `Remote · ${String(a.location || '').trim()}`,\n      salary: '', tags: [...(a.tags || []), ...(a.job_types || [])].join(', '),\n      description: strip(a.description).slice(0, 6000),\n      posted: a.created_at ? new Date(Number(a.created_at) * 1000).toISOString() : '',\n      url: a.url || '',\n    } });\n  }\n}\nreturn out;\n"
+      },
+      "alwaysOutputData": true
+    },
+    {
+      "id": "e0ba47bd-119a-4d83-a08d-722f22bb90fe",
+      "name": "RWFA Feeds",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        304,
+        1936
+      ],
+      "parameters": {
+        "jsCode": "// Real Work From Anywhere: every job is open worldwide. Free public RSS, no account.\nreturn [\n  'https://www.realworkfromanywhere.com/remote-software-developer-jobs/rss.xml',\n  'https://www.realworkfromanywhere.com/rss.xml',\n].map((url) => ({ json: { url } }));\n"
+      }
+    },
+    {
+      "id": "6bb664bf-cacc-4b38-9fb3-df0724d27232",
+      "name": "Real Work From Anywhere",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        560,
+        1936
+      ],
+      "parameters": {
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "User-Agent",
+              "value": "Mozilla/5.0 (personal job tracker; n8n)"
+            }
+          ]
+        },
+        "options": {
+          "batching": {
+            "batch": {
+              "batchInterval": 1000,
+              "batchSize": 1
+            }
+          },
+          "response": {
+            "response": {
+              "responseFormat": "text"
+            }
+          }
+        },
+        "sendHeaders": true,
+        "url": "={{ $json.url }}"
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "8413391f-6183-4e01-b945-2fe523be10d9",
+      "name": "Normalize RWFA",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        816,
+        1936
+      ],
+      "parameters": {
+        "jsCode": "// Real Work From Anywhere RSS. Titles look like \"Job Title at Company\"; <author> is the company.\nconst tag = (xml, name) => {\n  const m = xml.match(new RegExp(`<${name}[^>]*>([\\\\s\\\\S]*?)</${name}>`, 'i'));\n  if (!m) return '';\n  return m[1].replace(/^\\s*<!\\[CDATA\\[/, '').replace(/\\]\\]>\\s*$/, '').trim();\n};\nconst decode = (s) => String(s || '').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '\"').replace(/&#39;/g, \"'\").replace(/&#x27;/g, \"'\").replace(/&amp;/g, '&');\nconst strip = (h) => decode(h).replace(/<[^>]+>/g, ' ').replace(/&nbsp;/g, ' ').replace(/\\s+/g, ' ').trim();\nconst DEV = /developer|engineer|programmer|full[- ]?stack|front[- ]?end|back[- ]?end|software|mobile|react|node|python|typescript/i;\n\nconst out = [];\nconst seen = new Set();\nfor (const item of $input.all()) {\n  const xml = String(item.json.data || '');\n  for (const it of (xml.match(/<item>[\\s\\S]*?<\\/item>/gi) || [])) {\n    const rawTitle = decode(tag(it, 'title'));\n    if (!DEV.test(rawTitle)) continue;\n    let link = decode(tag(it, 'link')) || decode(tag(it, 'guid'));\n    if (link && !/^https?:/i.test(link)) link = 'https://www.realworkfromanywhere.com' + (link.startsWith('/') ? '' : '/') + link;\n    if (!link || seen.has(link)) continue;\n    seen.add(link);\n    const author = decode(tag(it, 'author') || tag(it, 'dc:creator'));\n    const m = rawTitle.match(/^(.*)\\s+at\\s+(.+)$/i);\n    const title = (m ? m[1] : rawTitle).replace(/\\s*\\((remote|worldwide)[^)]*\\)\\s*/i, ' ').trim();\n    const company = author || (m ? m[2] : '');\n    const pub = tag(it, 'pubDate');\n    out.push({ json: {\n      jobId: `rwfa:${(link.match(/\\/jobs\\/([^/?#]+)/) || [])[1] || link}`,\n      source: 'Real Work From Anywhere',\n      title, company: String(company).trim(),\n      location: 'Worldwide',\n      salary: '', tags: decode(tag(it, 'category')),\n      description: strip(tag(it, 'description')).slice(0, 6000),\n      posted: pub ? new Date(pub).toISOString() : '',\n      url: link,\n    } });\n  }\n}\nreturn out;\n"
+      },
+      "alwaysOutputData": true
+    }
+  ],
+  "connections": {
+    "Every Morning": {
+      "main": [
+        [
+          {
+            "node": "Remote OK",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Remotive",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "WWR Feeds",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Himalayas Searches",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Jobicy Searches",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Working Nomads",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Arbeitnow",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "RWFA Feeds",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Remote OK": {
+      "main": [
+        [
+          {
+            "node": "Normalize Remote OK",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalize Remote OK": {
+      "main": [
+        [
+          {
+            "node": "Merge Sources",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Remotive": {
+      "main": [
+        [
+          {
+            "node": "Normalize Remotive",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalize Remotive": {
+      "main": [
+        [
+          {
+            "node": "Merge Sources",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "WWR Feeds": {
+      "main": [
+        [
+          {
+            "node": "We Work Remotely",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "We Work Remotely": {
+      "main": [
+        [
+          {
+            "node": "Normalize WWR",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalize WWR": {
+      "main": [
+        [
+          {
+            "node": "Merge Sources",
+            "type": "main",
+            "index": 2
+          }
+        ]
+      ]
+    },
+    "Himalayas Searches": {
+      "main": [
+        [
+          {
+            "node": "Himalayas",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Himalayas": {
+      "main": [
+        [
+          {
+            "node": "Normalize Himalayas",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalize Himalayas": {
+      "main": [
+        [
+          {
+            "node": "Merge Sources",
+            "type": "main",
+            "index": 3
+          }
+        ]
+      ]
+    },
+    "Merge Sources": {
+      "main": [
+        [
+          {
+            "node": "Read Tracker",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Tracker": {
+      "main": [
+        [
+          {
+            "node": "Rules Filter",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Rules Filter": {
+      "main": [
+        [
+          {
+            "node": "AI Fit Check",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI Fit Check": {
+      "main": [
+        [
+          {
+            "node": "Apply AI Verdict",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Apply AI Verdict": {
+      "main": [
+        [
+          {
+            "node": "Add New Jobs",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Jobicy Searches": {
+      "main": [
+        [
+          {
+            "node": "Jobicy",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Jobicy": {
+      "main": [
+        [
+          {
+            "node": "Normalize Jobicy",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalize Jobicy": {
+      "main": [
+        [
+          {
+            "node": "Merge Sources",
+            "type": "main",
+            "index": 4
+          }
+        ]
+      ]
+    },
+    "Working Nomads": {
+      "main": [
+        [
+          {
+            "node": "Normalize Working Nomads",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalize Working Nomads": {
+      "main": [
+        [
+          {
+            "node": "Merge Sources",
+            "type": "main",
+            "index": 5
+          }
+        ]
+      ]
+    },
+    "Arbeitnow": {
+      "main": [
+        [
+          {
+            "node": "Normalize Arbeitnow",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalize Arbeitnow": {
+      "main": [
+        [
+          {
+            "node": "Merge Sources",
+            "type": "main",
+            "index": 6
+          }
+        ]
+      ]
+    },
+    "RWFA Feeds": {
+      "main": [
+        [
+          {
+            "node": "Real Work From Anywhere",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Real Work From Anywhere": {
+      "main": [
+        [
+          {
+            "node": "Normalize RWFA",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalize RWFA": {
+      "main": [
+        [
+          {
+            "node": "Merge Sources",
+            "type": "main",
+            "index": 7
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {}
+}

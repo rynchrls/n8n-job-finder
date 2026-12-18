@@ -1,0 +1,745 @@
+{
+  "name": "Daily Job Inbox",
+  "description": "Daily 8:30 AM: merges matches (score 60+) from Remote Boards, Company Boards, Hacker News, Indeed, Email Alerts, Reddit and Startups tabs, removes duplicates, adds new ones to the Inbox and emails the top 15.",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "30 8 * * *"
+            }
+          ]
+        }
+      },
+      "id": "dbfe5212-b622-4a39-9b08-31e8da590b5c",
+      "name": "Daily 8:30 AM",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "YOUR_GOOGLE_SHEET_ID"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "list",
+          "value": 1404945502,
+          "cachedResultName": "Job Tracker headers"
+        },
+        "options": {}
+      },
+      "id": "b2c9553e-7571-44c5-bd5d-ac7afd3e0828",
+      "name": "Read Remote Boards",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        224,
+        0
+      ],
+      "executeOnce": true,
+      "alwaysOutputData": true,
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "",
+          "name": "YOUR googleSheetsOAuth2Api credential"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "YOUR_GOOGLE_SHEET_ID"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "list",
+          "value": 1910879003,
+          "cachedResultName": "Company Boards"
+        },
+        "options": {}
+      },
+      "id": "fa2efed4-7197-4b65-8915-b5991d67eb4e",
+      "name": "Read Company Boards",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        448,
+        0
+      ],
+      "executeOnce": true,
+      "alwaysOutputData": true,
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "",
+          "name": "YOUR googleSheetsOAuth2Api credential"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "YOUR_GOOGLE_SHEET_ID"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "list",
+          "value": 1462824517,
+          "cachedResultName": "Hacker News"
+        },
+        "options": {}
+      },
+      "id": "cc20f2f5-645e-4df8-b620-44f45382fbdc",
+      "name": "Read Hacker News",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        672,
+        0
+      ],
+      "executeOnce": true,
+      "alwaysOutputData": true,
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "",
+          "name": "YOUR googleSheetsOAuth2Api credential"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "YOUR_GOOGLE_SHEET_ID"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "list",
+          "value": 1178931908,
+          "cachedResultName": "Indeed"
+        },
+        "options": {}
+      },
+      "id": "a0c91b47-e03d-46dc-a407-def8a1a226f7",
+      "name": "Read Indeed",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        896,
+        0
+      ],
+      "executeOnce": true,
+      "alwaysOutputData": true,
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "",
+          "name": "YOUR googleSheetsOAuth2Api credential"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "YOUR_GOOGLE_SHEET_ID"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "list",
+          "value": 1149726825,
+          "cachedResultName": "Inbox"
+        },
+        "options": {}
+      },
+      "id": "bec1049f-e139-4d8a-93f5-756764435b98",
+      "name": "Read Inbox",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        1120,
+        0
+      ],
+      "executeOnce": true,
+      "alwaysOutputData": true,
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "",
+          "name": "YOUR googleSheetsOAuth2Api credential"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Gather matches from every source tab and keep only the ones not yet in the Inbox.\n// The same job found on two sources (same company + title) becomes one row; \"Also On\" lists the other sources.\nconst TABS = ['Read Remote Boards', 'Read Company Boards', 'Read Hacker News', 'Read Indeed', 'Read Email Alerts', 'Read Reddit', 'Read Startups', 'Read Google Jobs', 'Read Worldwide'];\nconst MIN_SCORE = 60;   // lower to also see \"AI check failed\" rows scored by the rules\n\nconst norm = (s) => String(s || '').toLowerCase().replace(/\\(.*?\\)/g, ' ').replace(/[^a-z0-9]+/g, ' ').trim();\nconst shortLoc = (loc) => {\n  const s = String(loc || '').trim();\n  if (s.length <= 70) return s;\n  if (/philippines/i.test(s)) return 'Many countries, incl. Philippines';\n  if (/anywhere|worldwide/i.test(s)) return 'Anywhere in the World';\n  return s.slice(0, 67) + '...';\n};\nconst read = (name) => { try { return $(name).all().map((i) => i.json); } catch (e) { return []; } };\n\n// What the Inbox already has\nconst inbox = read('Read Inbox');\nconst knownIds = new Set();\nconst knownKeys = new Map();   // company|title -> true\nfor (const r of inbox) {\n  String(r['Job ID'] || '').split(' ').filter(Boolean).forEach((id) => knownIds.add(id));\n  if (r['Company'] || r['Title']) knownKeys.set(`${norm(r['Company'])}|${norm(r['Title'])}`, true);\n}\n\n// Candidates from all source tabs\nconst groups = new Map();\nfor (const tab of TABS) {\n  for (const r of read(tab)) {\n    const id = String(r['Job ID'] || '').trim();\n    const score = Number(r['Match Score']) || 0;\n    if (!id || !r['Title'] || score < MIN_SCORE) continue;\n    if (knownIds.has(id)) continue;\n    const key = `${norm(r['Company'])}|${norm(r['Title'])}`;\n    if (knownKeys.has(key)) continue;\n    const g = groups.get(key);\n    if (!g) groups.set(key, { best: r, score, sources: [String(r['Source'] || '')], ids: [id] });\n    else {\n      g.sources.push(String(r['Source'] || ''));\n      g.ids.push(id);\n      if (score > g.score) { g.best = r; g.score = score; }\n    }\n  }\n}\n\nconst today = new Date().toISOString().slice(0, 10);\nconst out = [...groups.values()].map(({ best: r, score, sources, ids }) => ({ json: {\n  'Status': 'New',\n  'Score': score,\n  'Title': r['Title'],\n  'Company': r['Company'],\n  'Location': shortLoc(r['Location']),\n  'Salary': r['Salary'] || '',\n  'Source': r['Source'] || '',\n  'Posted': r['Posted'] || '',\n  'Date Found': today,\n  'Link': r['URL'] || '',\n  'Why It Fits': String(r['Notes'] || r['Matched On'] || '').slice(0, 400),\n  'Also On': [...new Set(sources.filter((s) => s && s !== r['Source']))].join(', '),\n  'Job ID': ids.join(' '),\n} }));\nout.sort((a, b) => b.json.Score - a.json.Score);\nreturn out;\n"
+      },
+      "id": "5c94b48f-ca42-46a4-af79-9b96b02213e9",
+      "name": "Build Inbox Rows",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1344,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "YOUR_GOOGLE_SHEET_ID"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "list",
+          "value": 1149726825,
+          "cachedResultName": "Inbox"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {},
+          "matchingColumns": [],
+          "schema": []
+        },
+        "options": {}
+      },
+      "id": "f546d4b5-bce0-47fa-a0f8-1955da0ce23d",
+      "name": "Add to Inbox",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        2688,
+        -350
+      ],
+      "disabled": false,
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "",
+          "name": "YOUR googleSheetsOAuth2Api credential"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Build one morning email from today's new Inbox rows (easy-apply jobs only).\nconst SHEET_URL = 'https://docs.google.com/spreadsheets/d/YOUR_GOOGLE_SHEET_ID/edit#gid=1149726825';\nconst TOP = 15;   // most jobs listed in one email\n\nconst esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\"/g, '&quot;');\nconst RANK = { 'Email': 0, 'Simple form': 1, 'Check': 2 };\nconst rows = $input.all().map((i) => i.json)\n  .sort((a, b) => ((RANK[a['Apply Method']] ?? 2) - (RANK[b['Apply Method']] ?? 2)) || ((b.Score || 0) - (a.Score || 0)));\nif (!rows.length) return [];\n\nconst day = new Date().toLocaleDateString('en-US', { timeZone: 'Asia/Manila', weekday: 'short', month: 'short', day: 'numeric' });\nconst reason = (notes) => {\n  const parts = String(notes || '').split(' | ').filter(Boolean);\n  const main = parts.find((p) => p.startsWith('Main stack:')) || '';\n  const gap = parts.find((p) => p.startsWith('Missing (required):')) || '';\n  return [main, gap].filter(Boolean).join(' · ');\n};\nconst color = (s) => (s >= 80 ? '#1e7b34' : s >= 60 ? '#9a6b00' : '#666');\nconst how = (r) => {\n  const via = String(r['Apply Via'] || '');\n  if (r['Apply Method'] === 'Email') return `✉️ Apply by email: <a href=\"mailto:${esc(via)}\" style=\"color:#1a4fd6;\">${esc(via)}</a>`;\n  if (r['Apply Method'] === 'Simple form') return `📝 <a href=\"${esc(via)}\" style=\"color:#1a4fd6;\">Simple application form</a> (no account)`;\n  return '🔎 Open the post to see how to apply';\n};\n\nconst cards = rows.slice(0, TOP).map((r) => `\n  <tr><td style=\"padding:14px 0;border-bottom:1px solid #eee;\">\n    <div style=\"font-size:12px;color:${color(r.Score)};font-weight:bold;\">${esc(r.Score)} match · ${esc(r.Source)}${r['Also On'] ? ' (also on ' + esc(r['Also On']) + ')' : ''}</div>\n    <div style=\"font-size:16px;margin:4px 0;\"><a href=\"${esc(r.Link)}\" style=\"color:#1a4fd6;text-decoration:none;font-weight:bold;\">${esc(r.Title)}</a></div>\n    <div style=\"font-size:14px;color:#222;\">${esc(r.Company)}${r.Location ? ' · ' + esc(r.Location) : ''}${r.Salary ? ' · ' + esc(r.Salary) : ''}</div>\n    <div style=\"font-size:13px;color:#222;margin-top:4px;\">${how(r)}</div>\n    ${reason(r['Why It Fits']) ? `<div style=\"font-size:13px;color:#555;margin-top:4px;\">${esc(reason(r['Why It Fits']))}</div>` : ''}\n    ${r.Posted ? `<div style=\"font-size:12px;color:#888;margin-top:2px;\">Posted ${esc(r.Posted)}</div>` : ''}\n  </td></tr>`).join('');\n\nconst easy = rows.filter((r) => r['Apply Method'] === 'Email' || r['Apply Method'] === 'Simple form').length;\nconst more = rows.length > TOP ? `<p style=\"font-size:13px;color:#555;\">+ ${rows.length - TOP} more in the sheet.</p>` : '';\nconst html = `\n<div style=\"font-family:Arial,Helvetica,sans-serif;max-width:620px;margin:0 auto;color:#222;\">\n  <h2 style=\"margin:0 0 4px;\">${rows.length} new job match${rows.length === 1 ? '' : 'es'}</h2>\n  <p style=\"margin:0 0 12px;color:#555;font-size:14px;\">${esc(day)} · ${easy} easy to apply (email or simple form) · remote, open to the Philippines, checked against your resume · jobs that need an account were left out</p>\n  <table style=\"width:100%;border-collapse:collapse;\">${cards}</table>\n  ${more}\n  <p style=\"margin-top:18px;\"><a href=\"${SHEET_URL}\" style=\"background:#1e7b34;color:#fff;padding:10px 16px;border-radius:6px;text-decoration:none;font-size:14px;\">Open the Inbox</a></p>\n  <p style=\"font-size:12px;color:#999;margin-top:18px;\">Mark each one Interested, Applied or Skip in the Status column so tomorrow's list stays clean.</p>\n</div>`;\n\nconst top = rows[0];\nconst subject = `${rows.length} new job match${rows.length === 1 ? '' : 'es'} (${easy} easy apply) · ${day} · top: ${top.Company} (${top.Score})`;\nreturn [{ json: { subject, html } }];\n"
+      },
+      "id": "ad4a9b55-a6ad-47ce-a47d-296292aa64d8",
+      "name": "Build Email",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2688,
+        -150
+      ]
+    },
+    {
+      "parameters": {
+        "sendTo": "you@example.com",
+        "subject": "={{ $json.subject }}",
+        "message": "={{ $json.html }}",
+        "options": {
+          "appendAttribution": false,
+          "senderName": "Job Finder"
+        }
+      },
+      "id": "fc544202-6da6-48ee-9693-715fe1bbdf2b",
+      "name": "Send Email",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.2,
+      "position": [
+        2912,
+        -150
+      ],
+      "disabled": false,
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "",
+          "name": "YOUR gmailOAuth2 credential"
+        }
+      }
+    },
+    {
+      "id": "a3ca9806-ef55-40cd-9771-5a28667f7219",
+      "name": "Read Email Alerts",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        1008,
+        -200
+      ],
+      "parameters": {
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "YOUR_GOOGLE_SHEET_ID"
+        },
+        "options": {},
+        "sheetName": {
+          "__rl": true,
+          "cachedResultName": "Email Alerts",
+          "mode": "list",
+          "value": 1219745112
+        }
+      },
+      "alwaysOutputData": true,
+      "executeOnce": true,
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "",
+          "name": "YOUR googleSheetsOAuth2Api credential"
+        }
+      }
+    },
+    {
+      "id": "67906e3e-c410-46ff-91ec-6885168e4bee",
+      "name": "Read Reddit",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        1008,
+        -400
+      ],
+      "parameters": {
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "YOUR_GOOGLE_SHEET_ID"
+        },
+        "options": {},
+        "sheetName": {
+          "__rl": true,
+          "cachedResultName": "Reddit",
+          "mode": "list",
+          "value": 1731204400
+        }
+      },
+      "alwaysOutputData": true,
+      "executeOnce": true,
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "",
+          "name": "YOUR googleSheetsOAuth2Api credential"
+        }
+      }
+    },
+    {
+      "id": "f043b14a-3b86-4e13-8949-e7211fb97233",
+      "name": "Read Startups",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        1008,
+        -600
+      ],
+      "parameters": {
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "YOUR_GOOGLE_SHEET_ID"
+        },
+        "options": {},
+        "sheetName": {
+          "__rl": true,
+          "cachedResultName": "Startups",
+          "mode": "list",
+          "value": 1731204500
+        }
+      },
+      "alwaysOutputData": true,
+      "executeOnce": true,
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "",
+          "name": "YOUR googleSheetsOAuth2Api credential"
+        }
+      }
+    },
+    {
+      "id": "8bbaefdc-1401-4d56-9ca4-711e59986c38",
+      "name": "Read Google Jobs",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        1008,
+        -800
+      ],
+      "parameters": {
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "YOUR_GOOGLE_SHEET_ID"
+        },
+        "options": {},
+        "sheetName": {
+          "__rl": true,
+          "cachedResultName": "Google Jobs",
+          "mode": "list",
+          "value": 1731204600
+        }
+      },
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "",
+          "name": "YOUR googleSheetsOAuth2Api credential"
+        }
+      }
+    },
+    {
+      "id": "44305fa0-0b1f-4ab8-b89d-140adf23ffe5",
+      "name": "Plan Apply Check",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1344,
+        -250
+      ],
+      "parameters": {
+        "jsCode": "// ===== How do you apply to each new job? =====\n// Drops AI-hiring marketplaces, then sorts jobs by the link they point to:\n//  - apply email noted by the source (e.g. Google Jobs) -> keep as Email\n//  - simple form (Greenhouse, Lever, Ashby, Google Forms...) -> keep, no page fetch needed\n//  - login or paid platform (Workday, LinkedIn, Wellfound, YC, JobLeads, DailyRemote...) -> drop\n//  - anything else (job boards, HN, Reddit, company sites)  -> open the page next to find an email or form\nconst MARKETPLACES = /\\b(mercor|micro1|sme careers|turing|crossover|toptal|braintrust|outlier|data ?annotation|alignerr|remotasks|mindrift|invisible technologies|g2i|andela|lemon\\.io|proxify|gun\\.io|x-team|arc\\.dev|deel talent|opentrain)\\b/i;\nconst SIMPLE = /(greenhouse\\.io|lever\\.co|ashbyhq\\.com|workable\\.com|recruitee\\.com|teamtailor\\.com|bamboohr\\.com|breezy\\.hr|personio\\.(de|com)|smartrecruiters\\.com|jobs\\.gem\\.com|ats\\.rippling\\.com|pinpointhq\\.com|homerun\\.co|applytojob\\.com|jobvite\\.com|freshteam\\.com|dover\\.(com|io)|polymer\\.co|trakstar\\.com|recruitcrm\\.io|zohorecruit\\.|comeet\\.(com|co)|join\\.com|docs\\.google\\.com\\/forms|forms\\.gle|typeform\\.com|tally\\.so|jotform\\.com|airtable\\.com|forms\\.office\\.com)/i;\nconst LOGIN = /(myworkdayjobs\\.com|myworkdaysite\\.com|\\.workday\\.com|icims\\.com|taleo\\.net|successfactors\\.|oraclecloud\\.com|wellfound\\.com|angel\\.co|linkedin\\.com|indeed\\.com|jobstreet\\.|glassdoor\\.|ziprecruiter\\.|upwork\\.com|onlinejobs\\.ph|kalibrr\\.com|workatastartup\\.com|ycombinator\\.com\\/(companies|jobs)|mercor\\.com|micro1\\.ai|turing\\.com|crossover\\.com|toptal\\.com|otta\\.com|welcometothejungle\\.com|dice\\.com|monster\\.|hired\\.com|amazon\\.jobs|metacareers\\.com|weworkremotely\\.com|jobleads\\.|dailyremote\\.|careervault\\.|jobgether\\.|ovii\\.|remoterocketship\\.|talent\\.com|bebee\\.|jooble\\.)/i;\n\nconst out = [];\nfor (const item of $input.all()) {\n  const r = item.json;\n  if (MARKETPLACES.test(String(r.Company || ''))) continue;\n  const link = String(r.Link || '');\n  const notes = String(r['Why It Fits'] || '');\n  const notedEmail = (notes.match(/Apply: email\\s+([^\\s|()]+@[^\\s|()]+)/i) || [])[1];\n  const j = { ...r, _fetchUrl: '' };\n  if (notedEmail) { j['Apply Method'] = 'Email'; j['Apply Via'] = notedEmail; }\n  else if (SIMPLE.test(link)) { j['Apply Method'] = 'Simple form'; j['Apply Via'] = link; }\n  else if (/google form/i.test(notes)) { j['Apply Method'] = 'Simple form'; j['Apply Via'] = link; }\n  else if (LOGIN.test(link)) { j['Apply Method'] = 'Login required'; j['Apply Via'] = link; }\n  else if (/^https?:\\/\\//i.test(link)) j._fetchUrl = link;\n  else { j['Apply Method'] = 'Check'; j['Apply Via'] = link; }\n  out.push({ json: j });\n}\nreturn out;\n"
+      }
+    },
+    {
+      "id": "4db24d3a-cee6-4575-a40f-ce5a15f28721",
+      "name": "Needs Page?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1568,
+        -250
+      ],
+      "parameters": {
+        "conditions": {
+          "combinator": "and",
+          "conditions": [
+            {
+              "leftValue": "={{ $json._fetchUrl }}",
+              "operator": {
+                "operation": "notEmpty",
+                "singleValue": true,
+                "type": "string"
+              }
+            }
+          ],
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          }
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "8a69e59b-5930-4916-a454-d57c9e2bbf39",
+      "name": "Fetch Job Page",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1792,
+        -350
+      ],
+      "parameters": {
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "User-Agent",
+              "value": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124 Safari/537.36"
+            },
+            {
+              "name": "Accept",
+              "value": "text/html,application/xhtml+xml"
+            }
+          ]
+        },
+        "options": {
+          "batching": {
+            "batch": {
+              "batchInterval": 1200,
+              "batchSize": 1
+            }
+          },
+          "response": {
+            "response": {
+              "responseFormat": "text"
+            }
+          },
+          "timeout": 20000
+        },
+        "sendHeaders": true,
+        "url": "={{ $json._fetchUrl }}"
+      },
+      "onError": "continueRegularOutput",
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 3000
+    },
+    {
+      "id": "616b55ed-3673-4dba-98c3-b6312ac61fdb",
+      "name": "Read Apply Link",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2016,
+        -350
+      ],
+      "parameters": {
+        "jsCode": "// Look inside each job page for the easiest way to apply: an email address first, then a simple form link.\nconst SIMPLE = /(greenhouse\\.io|lever\\.co|ashbyhq\\.com|workable\\.com|recruitee\\.com|teamtailor\\.com|bamboohr\\.com|breezy\\.hr|personio\\.(de|com)|smartrecruiters\\.com|jobs\\.gem\\.com|ats\\.rippling\\.com|pinpointhq\\.com|homerun\\.co|applytojob\\.com|jobvite\\.com|freshteam\\.com|dover\\.(com|io)|polymer\\.co|trakstar\\.com|recruitcrm\\.io|zohorecruit\\.|comeet\\.(com|co)|join\\.com|docs\\.google\\.com\\/forms|forms\\.gle|typeform\\.com|tally\\.so|jotform\\.com|airtable\\.com\\/(app|shr)|forms\\.office\\.com)/i;\n// Only real job-application systems that need an account (social links like linkedin.com/company are ignored)\nconst LOGIN = /(myworkdayjobs\\.com|myworkdaysite\\.com|\\.workday\\.com|icims\\.com|taleo\\.net|successfactors\\.|oraclecloud\\.com\\/hcm|wellfound\\.com\\/(jobs|company\\/[^/]+\\/jobs)|angel\\.co\\/company|linkedin\\.com\\/jobs\\/view|indeed\\.com\\/(viewjob|job)|jobstreet\\.|upwork\\.com\\/(jobs|freelance-jobs)|workatastartup\\.com\\/jobs|ycombinator\\.com\\/companies\\/[^/]+\\/jobs|mercor\\.com|micro1\\.ai|turing\\.com\\/jobs|crossover\\.com|toptal\\.com\\/(talent|developers\\/jobs)|otta\\.com|welcometothejungle\\.com)/i;\n// Job boards that hide the apply link until you make an account\nconst BOARD_GATE = /(job-seekers\\/account\\/register|create an account to (view|apply)|sign up to apply|log ?in to apply|login to view)/i;\nconst CLOSED = /(applications? (are |is )?(now )?closed|no longer accepting applications|position (has been )?filled|this (job|role|position) (is|has been) (closed|filled)|job (has )?expired)/i;\nconst BOARDS = /(weworkremotely|himalayas|jobicy|remotive|remoteok|workingnomads|arbeitnow|realworkfromanywhere|ycombinator|reddit|redd\\.it|startup\\.jobs|google\\.com|gstatic|googleapis|sentry|wixpress|example\\.com|cloudflare|schema\\.org|w3\\.org)/i;\nconst BAD_LOCAL = /^(privacy|legal|support|help|press|media|security|accessibility|accommodations?|noreply|no-reply|donotreply|dpo|gdpr|abuse|webmaster|billing|sales|marketing|partners?|feedback|unsubscribe|hn)$/i;\n\nconst jobs = $('Needs Page?').all(0, 0);\nconst idxOf = (item) => { const p = Array.isArray(item.pairedItem) ? item.pairedItem[0] : item.pairedItem; return typeof p?.item === 'number' ? p.item : 0; };\nconst hostOf = (u) => (String(u).match(/^https?:\\/\\/([^\\/?#]+)/i) || [])[1]?.toLowerCase().replace(/^www\\./, '') || '';\n\nconst findEmail = (html, text, pageHost) => {\n  const ok = (e) => {\n    const [local, domain] = e.toLowerCase().split('@');\n    if (!domain || BAD_LOCAL.test(local)) return false;\n    if (/\\.(png|jpe?g|gif|svg|webp|css|js)$/.test(domain)) return false;\n    if (BOARDS.test(domain) || (pageHost && domain.endsWith(pageHost.replace(/^(old|news)\\./, '')))) return false;\n    return true;\n  };\n  // 1) mailto: links\n  for (const m of html.matchAll(/mailto:([^\"'?<>\\s]+)/gi)) {\n    let e = m[1]; try { e = decodeURIComponent(e); } catch (x) {}\n    e = e.trim();\n    if (/@/.test(e) && ok(e)) return e;\n  }\n  // 2) emails written in the post near apply words (also \"name [at] company [dot] com\")\n  const t = text.replace(/\\s*(\\[at\\]|\\(at\\)|\\{at\\})\\s*/gi, '@').replace(/\\s*(\\[dot\\]|\\(dot\\)|\\{dot\\})\\s*/gi, '.')\n    .replace(/([a-z0-9._%+-]+)\\s+at\\s+([a-z0-9-]+)\\s+dot\\s+([a-z]{2,})/gi, '$1@$2.$3');\n  for (const m of t.matchAll(/[a-z0-9._%+-]+@[a-z0-9-]+(\\.[a-z0-9-]+)*\\.[a-z]{2,}/gi)) {\n    const e = m[0];\n    if (!ok(e)) continue;\n    const around = t.slice(Math.max(0, m.index - 220), m.index + e.length + 220);\n    if (/apply|application|resume|r[ée]sum[ée]|\\bcv\\b|send|email|e-mail|reach out|contact|hiring|interested|portfolio/i.test(around)) return e;\n  }\n  return '';\n};\n\nreturn $input.all().map((item) => {\n  const j = { ...(jobs[idxOf(item)]?.json || {}) };\n  const url = j._fetchUrl || j.Link;\n  const pageHost = hostOf(url);\n  const raw = String(item.json.data ?? item.json.body ?? '');\n  if (!raw || item.json.error) { j['Apply Method'] = 'Check'; j['Apply Via'] = j.Link; return { json: j }; }\n  const html = raw.replace(/\\\\u002[fF]/g, '/').replace(/\\\\\\//g, '/').replace(/&amp;/g, '&').replace(/&quot;/g, '\"').replace(/&#x2F;/gi, '/').replace(/&#47;/g, '/').replace(/&#x27;/gi, \"'\");\n  const text = html.replace(/<script[\\s\\S]*?<\\/script>/gi, ' ').replace(/<style[\\s\\S]*?<\\/style>/gi, ' ').replace(/<[^>]+>/g, ' ').replace(/&nbsp;/g, ' ').replace(/\\s+/g, ' ');\n  const links = [...html.matchAll(/https?:\\/\\/[^\\s\"'<>\\\\)\\]]+/gi)].map((m) => m[0].replace(/[.,;]+$/, ''))\n    .filter((l) => hostOf(l) !== pageHost);\n\n  // The opening of the post says it is closed (only the first part, so comments don't count twice)\n  if (CLOSED.test(text.slice(0, 4000))) { j['Apply Method'] = 'Closed'; j['Apply Via'] = j.Link; return { json: j }; }\n  if (BOARDS.test(pageHost) && BOARD_GATE.test(html)) { j['Apply Method'] = 'Login required'; j['Apply Via'] = j.Link; return { json: j }; }\n\n  const email = findEmail(html, text, pageHost);\n  const form = links.find((l) => SIMPLE.test(l));\n  const login = links.find((l) => LOGIN.test(l));\n  const ownForm = !BOARDS.test(pageHost) && /<form[\\s\\S]{0,4000}(type=[\"']file[\"']|name=[\"'][^\"']*(resume|cv)[^\"']*[\"'])/i.test(html);\n\n  if (email) { j['Apply Method'] = 'Email'; j['Apply Via'] = email; }\n  else if (form) { j['Apply Method'] = 'Simple form'; j['Apply Via'] = form; }\n  else if (ownForm) { j['Apply Method'] = 'Simple form'; j['Apply Via'] = url; }\n  else if (login) { j['Apply Method'] = 'Login required'; j['Apply Via'] = login; }\n  else { j['Apply Method'] = 'Check'; j['Apply Via'] = j.Link; }\n  return { json: j };\n});\n"
+      }
+    },
+    {
+      "id": "f628273f-3fa2-4d96-898d-3012f5cb2d7c",
+      "name": "Combine Checked",
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3,
+      "position": [
+        2240,
+        -250
+      ],
+      "parameters": {
+        "numberInputs": 2
+      }
+    },
+    {
+      "id": "d3eff021-5727-4550-b130-ab70b699fabf",
+      "name": "Keep Easy Apply",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2464,
+        -250
+      ],
+      "parameters": {
+        "jsCode": "// Drop jobs that need an account to apply or are already closed; email and simple-form jobs come first.\nconst RANK = { 'Email': 0, 'Simple form': 1, 'Check': 2 };\nconst out = [];\nfor (const item of $input.all()) {\n  const j = { ...item.json };\n  if (j['Apply Method'] === 'Login required' || j['Apply Method'] === 'Closed') continue;\n  delete j._fetchUrl;\n  if (!j['Apply Method']) { j['Apply Method'] = 'Check'; j['Apply Via'] = j.Link; }\n  out.push({ json: j });\n}\nout.sort((a, b) => ((RANK[a.json['Apply Method']] ?? 2) - (RANK[b.json['Apply Method']] ?? 2)) || (b.json.Score - a.json.Score));\nreturn out;\n"
+      }
+    }
+  ],
+  "connections": {
+    "Daily 8:30 AM": {
+      "main": [
+        [
+          {
+            "node": "Read Remote Boards",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Remote Boards": {
+      "main": [
+        [
+          {
+            "node": "Read Company Boards",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Company Boards": {
+      "main": [
+        [
+          {
+            "node": "Read Hacker News",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Hacker News": {
+      "main": [
+        [
+          {
+            "node": "Read Indeed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Inbox": {
+      "main": [
+        [
+          {
+            "node": "Build Inbox Rows",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Email": {
+      "main": [
+        [
+          {
+            "node": "Send Email",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Indeed": {
+      "main": [
+        [
+          {
+            "node": "Read Email Alerts",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Email Alerts": {
+      "main": [
+        [
+          {
+            "node": "Read Reddit",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Reddit": {
+      "main": [
+        [
+          {
+            "node": "Read Startups",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Startups": {
+      "main": [
+        [
+          {
+            "node": "Read Google Jobs",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Inbox Rows": {
+      "main": [
+        [
+          {
+            "node": "Plan Apply Check",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Plan Apply Check": {
+      "main": [
+        [
+          {
+            "node": "Needs Page?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Needs Page?": {
+      "main": [
+        [
+          {
+            "node": "Fetch Job Page",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Combine Checked",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "Fetch Job Page": {
+      "main": [
+        [
+          {
+            "node": "Read Apply Link",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Apply Link": {
+      "main": [
+        [
+          {
+            "node": "Combine Checked",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Combine Checked": {
+      "main": [
+        [
+          {
+            "node": "Keep Easy Apply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Keep Easy Apply": {
+      "main": [
+        [
+          {
+            "node": "Add to Inbox",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Build Email",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Google Jobs": {
+      "main": [
+        [
+          {
+            "node": "Read Inbox",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {}
+}

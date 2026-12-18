@@ -1,0 +1,314 @@
+{
+  "name": "Google Jobs (SerpApi)",
+  "description": "Daily 7:35 AM: searches Google Jobs (via SerpApi, free plan) for remote/WFH roles in Ryan's stack from the Philippines, keeps only jobs with an email, simple form or company-site apply option (no LinkedIn/Indeed/JobStreet), AI fit check, adds matches to t",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "35 7 * * *"
+            }
+          ]
+        }
+      },
+      "id": "a41b4124-f3cf-493e-bfaa-6ff860f201ec",
+      "name": "Daily 7:35 AM",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Google Jobs searches (SerpApi). The free SerpApi plan has 250 searches a month:\n// 6 searches a day is about 180 a month, so keep this list at 8 or fewer.\nconst queries = [\n  'react developer remote',\n  'full stack developer work from home',\n  'react native developer remote',\n  'node.js developer remote',\n  'typescript developer remote',\n  'python fastapi developer remote',\n];\nreturn queries.map((q) => ({ json: { q } }));\n"
+      },
+      "id": "7edef6a0-ae22-4605-ad05-85fff238cca3",
+      "name": "Search Queries",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        224,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "url": "https://serpapi.com/search.json",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpQueryAuth",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "engine",
+              "value": "google_jobs"
+            },
+            {
+              "name": "q",
+              "value": "={{ $json.q }}"
+            },
+            {
+              "name": "location",
+              "value": "Philippines"
+            },
+            {
+              "name": "gl",
+              "value": "ph"
+            },
+            {
+              "name": "hl",
+              "value": "en"
+            }
+          ]
+        },
+        "options": {
+          "batching": {
+            "batch": {
+              "batchSize": 1,
+              "batchInterval": 1500
+            }
+          }
+        }
+      },
+      "id": "4cb18d3e-3dc0-4523-a8bb-ec6954f0ec9f",
+      "name": "Google Jobs",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        448,
+        0
+      ],
+      "onError": "continueRegularOutput",
+      "credentials": {
+        "httpQueryAuth": {
+          "id": "",
+          "name": "YOUR httpQueryAuth credential"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "YOUR_GOOGLE_SHEET_ID"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "list",
+          "value": 1731204600,
+          "cachedResultName": "Google Jobs"
+        },
+        "options": {}
+      },
+      "id": "9bce942e-ba8e-46f5-947d-94631644800e",
+      "name": "Read Tab",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        672,
+        0
+      ],
+      "executeOnce": true,
+      "alwaysOutputData": true,
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "",
+          "name": "YOUR googleSheetsOAuth2Api credential"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// ===== Google Jobs: keep remote dev jobs from the last week that you can apply to without an account =====\nconst MAX_AGE_DAYS = 7;\nconst MAX_AI_JOBS = 30;\n\nconst ROLE = /\\b(developer|engineer|programmer|dev)\\b/i;\nconst NOT_ROLE = /\\b(manager|director|head of|recruit\\w*|sales|designer|marketing|intern(ship)?|support|qa|tester|teacher|tutor|trainer|annotat\\w*|data engineer|data scientist|devops|sre|machine learning|ml engineer|security|network|embedded)\\b/i;\nconst OUT_TITLE = /\\b(java(?!script)|golang|ruby|rails|php|laravel|wordpress|shopify|\\.net|c#|c\\+\\+|angular|vue|flutter|swift|kotlin|rust|salesforce|sap)\\b/i;\nconst REMOTE = /remote|work from home|wfh|home[- ]based|anywhere|telecommute/i;\nconst ONSITE_ONLY = /\\b(on-?site only|onsite only|must report|hybrid)\\b/i;\n\n// Where you can apply without making an account\nconst SIMPLE = /(greenhouse\\.io|lever\\.co|ashbyhq\\.com|workable\\.com|recruitee\\.com|teamtailor\\.com|bamboohr\\.com|breezy\\.hr|personio\\.(de|com)|smartrecruiters\\.com|jobs\\.gem\\.com|ats\\.rippling\\.com|pinpointhq\\.com|homerun\\.co|applytojob\\.com|jobvite\\.com|freshteam\\.com|dover\\.(com|io)|polymer\\.co|recruitcrm\\.io|zohorecruit\\.|comeet\\.(com|co)|join\\.com|docs\\.google\\.com\\/forms|forms\\.gle|typeform\\.com|tally\\.so|jotform\\.com)/i;\n// Boards that copy other companies' jobs and want an account or payment (only used for the email case below)\nconst LOGIN = /(linkedin\\.|indeed\\.|jobstreet\\.|glassdoor\\.|ziprecruiter\\.|upwork\\.|onlinejobs\\.ph|kalibrr\\.|bossjob\\.|wellfound\\.|myworkdayjobs\\.|icims\\.|taleo\\.|successfactors|oraclecloud|jobleads|dailyremote|careervault|jobgether|ovii\\.|remoterocketship|talent\\.com|bebee|jooble)/i;\nconst MARKETPLACES = /\\b(mercor|micro1|sme careers|turing|crossover|toptal|braintrust|outlier|data ?annotation|alignerr|remotasks|mindrift|invisible technologies|andela|proxify|lemon\\.io|x-team|opentrain)\\b/i;\n// Words in company names that say nothing about the company's own website\nconst GENERIC = new Set(['global','solutions','solution','services','service','group','technologies','technology','tech','software','systems','digital','philippines','international','company','corporation','consulting','remote','office','labs','limited','holdings','partners','australia','staffing','recruitment','talent','careers','jobs','works','agency','media','network','studio','studios','the','and','inc','llc','ltd','corp']);\n\nconst norm = (s) => String(s || '').toLowerCase().replace(/\\(.*?\\)/g, ' ').replace(/[^a-z0-9]+/g, ' ').trim();\nconst hostOf = (u) => ((String(u).match(/^https?:\\/\\/([^\\/?#]+)/i) || [])[1] || '').toLowerCase();\n// A link is the company's own site when its domain contains a distinctive word from the company name\nconst isCompanySite = (link, company) => {\n  const host = hostOf(link).replace(/[^a-z0-9.]/g, '');\n  const words = norm(company).split(' ').filter((w) => w.length >= 4 && !GENERIC.has(w));\n  const joined = norm(company).replace(/ /g, '');\n  return (joined.length >= 4 && host.includes(joined)) || words.some((w) => host.includes(w));\n};\nconst ageDays = (s) => {\n  s = String(s || '').toLowerCase();\n  if (!s) return null;\n  if (/minute|hour|just|today/.test(s)) return 0;\n  const d = s.match(/(\\d+)\\s*day/); if (d) return Number(d[1]);\n  if (/a day|yesterday/.test(s)) return 1;\n  const w = s.match(/(\\d+)\\s*week/); if (w) return Number(w[1]) * 7;\n  if (/week/.test(s)) return 7;\n  return 999;\n};\nconst read = (name) => { try { return $(name).all(); } catch (e) { return []; } };\n\n// Already in the Google Jobs tab\nconst seenIds = new Set(); const seenKeys = new Set();\nfor (const r of $input.all()) {\n  const row = r.json || {};\n  if (row['Job ID']) seenIds.add(String(row['Job ID']));\n  if (row['Company'] || row['Title']) seenKeys.add(norm(row['Company']) + '|' + norm(row['Title']));\n}\n\nconst out = [];\nfor (const res of read('Google Jobs')) {\n  for (const g of (res.json.jobs_results || [])) {\n    const title = String(g.title || '').trim();\n    const company = String(g.company_name || '').trim();\n    if (!title || !ROLE.test(title) || NOT_ROLE.test(title) || OUT_TITLE.test(title)) continue;\n    if (MARKETPLACES.test(company)) continue;\n    const ext = g.detected_extensions || {};\n    const tags = (g.extensions || []).join(' · ');\n    const age = ageDays(ext.posted_at || (g.extensions || []).find((e) => /ago/i.test(e)));\n    if (age !== null && age > MAX_AGE_DAYS) continue;\n    const desc = String(g.description || '');\n    const isRemote = ext.work_from_home === true || REMOTE.test(String(g.location || '') + ' ' + tags + ' ' + title + ' ' + desc.slice(0, 1500));\n    if (!isRemote || ONSITE_ONLY.test(title + ' ' + tags)) continue;\n\n    // Easiest way to apply: an email in the post, then a simple form, then the company's OWN careers site.\n    // Copies of the job on other boards (JobLeads, DailyRemote, LinkedIn...) are not used.\n    const opts = (g.apply_options || []).filter((o) => o && o.link);\n    const email = (desc.match(/[a-z0-9._%+-]+@[a-z0-9-]+(\\.[a-z0-9-]+)*\\.[a-z]{2,}/i) || [])[0] || '';\n    const form = opts.find((o) => SIMPLE.test(o.link));\n    const own = opts.find((o) => isCompanySite(o.link, company));\n    let applyMethod = '', applyVia = '', url = '';\n    if (email && /apply|resume|cv|send|email/i.test(desc)) {\n      applyMethod = 'Email'; applyVia = email;\n      url = (form || own || opts.find((o) => !LOGIN.test(o.link)) || {}).link || g.share_link || '';\n    }\n    else if (form) { applyMethod = 'Simple form'; applyVia = form.link; url = form.link; }\n    else if (own) { applyMethod = 'Company site'; applyVia = own.link; url = own.link; }\n    else continue;   // only job-board copies or sign-in sites: skip\n\n    const jobId = 'gjobs:' + norm(company).replace(/ /g, '-') + ':' + norm(title).replace(/ /g, '-');\n    const key = norm(company) + '|' + norm(title);\n    if (seenIds.has(jobId) || seenKeys.has(key)) continue;\n    seenIds.add(jobId); seenKeys.add(key);\n    out.push({ json: {\n      jobId, source: 'Google Jobs', title, company,\n      location: String(g.location || '').trim() || 'Remote',\n      salary: String(ext.salary || ''),\n      tags, posted: age === null ? '' : new Date(Date.now() - age * 86400000).toISOString(),\n      description: desc.slice(0, 6000), url, applyMethod, applyVia,\n      via: String(g.via || ''),\n    } });\n  }\n}\nreturn out.slice(0, MAX_AI_JOBS);\n"
+      },
+      "id": "9c7d8381-4046-4558-8c7b-c5860a20eec8",
+      "name": "Collect Jobs",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        896,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "modelId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "gpt-4o-mini"
+        },
+        "responses": {
+          "values": [
+            {
+              "content": "=Job from Google Jobs (posted via {{ $json.via }})\nTitle: {{ $json.title }}\nCompany: {{ $json.company }}\nLocation: {{ $json.location }}\nSalary: {{ $json.salary }}\nTags: {{ $json.tags }}\n\nDescription:\n{{ $json.description }}"
+            }
+          ]
+        },
+        "builtInTools": {},
+        "options": {
+          "instructions": "You screen job posts found on Google Jobs for one candidate and decide if he fits the job's tech stack AND can be hired from where he lives.\n\nCandidate: Ryan, Full Stack Web & Mobile Developer, about 3 years of professional experience, lives in the Philippines (UTC+8), works remotely.\nSkills from his resume: TypeScript, JavaScript, Python, HTML, CSS, React, Next.js, Node.js, Express.js, FastAPI, SvelteKit, React Native (Expo), MongoDB, Supabase, PostgreSQL, Prisma, SQLAlchemy, Redis, GraphQL, AWS (EC2, S3), Serverless, Docker, CI/CD with GitHub Actions, Stripe, Vercel, App Store and Google Play releases, building AI-powered apps.\n\nRules:\n1. Identify the job's MAIN stack: the primary language(s) and framework(s) used every day.\n2. If the main stack is outside his skills (Go, Java, Ruby on Rails, PHP/Laravel, WordPress, .NET, Angular, Vue, Flutter, native Swift/Kotlin, Rust, C++), decision is \"drop\".\n3. Out-of-scope tech listed only as a plus does NOT cause a drop. Put it in nice_to_have_missing. Required tech he lacks goes in required_missing; a required core language or framework he lacks means drop.\n4. LOCATION: the job must be fully remote / work from home and open to someone in the Philippines. Drop if onsite or hybrid, or if remote is limited to other countries (US only, EU only, India only, etc.). A Philippine company offering work from home is fine.\n5. RED FLAGS: drop if it looks like a scam, an unpaid or equity-only role, a pay-to-apply scheme, or an AI-training/annotation gig dressed up as a developer job.\n6. fit_score 0-100 for how well his resume covers the REQUIRED stack. 80+ strong, 60-79 good with small gaps, below 60 poor.\n7. decision is \"keep\" only if the main stack is his, the location works, there are no red flags, and fit_score is 60 or more.\n8. Do not judge seniority or salary.\n9. reason: one short sentence a busy reader can scan.",
+          "maxTokens": 400,
+          "textFormat": {
+            "textOptions": {
+              "type": "json_schema",
+              "name": "job_fit",
+              "schema": "{\"type\":\"object\",\"additionalProperties\":false,\"required\":[\"fit_score\",\"decision\",\"main_stack\",\"matched_skills\",\"required_missing\",\"nice_to_have_missing\",\"reason\"],\"properties\":{\"fit_score\":{\"type\":\"integer\"},\"decision\":{\"type\":\"string\",\"enum\":[\"keep\",\"drop\"]},\"main_stack\":{\"type\":\"string\"},\"matched_skills\":{\"type\":\"array\",\"items\":{\"type\":\"string\"}},\"required_missing\":{\"type\":\"array\",\"items\":{\"type\":\"string\"}},\"nice_to_have_missing\":{\"type\":\"array\",\"items\":{\"type\":\"string\"}},\"reason\":{\"type\":\"string\"}}}",
+              "strict": true
+            }
+          },
+          "temperature": 0
+        }
+      },
+      "id": "8b250d60-5f05-4fa0-b573-ea5716838b0b",
+      "name": "AI Fit Check",
+      "type": "@n8n/n8n-nodes-langchain.openAi",
+      "typeVersion": 2.3,
+      "position": [
+        1120,
+        0
+      ],
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 2000,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "// ===== Keep only Google Jobs the AI says fit your resume =====\nconst MIN_FIT = 60;\nconst parse = (o) => {\n  const tryJson = (v) => {\n    if (v && typeof v === 'object' && 'fit_score' in v) return v;\n    if (typeof v !== 'string') return null;\n    try { return JSON.parse(v.replace(/^```(json)?\\s*|\\s*```$/g, '')); } catch { return null; }\n  };\n  for (const part of (o.output || [])) for (const c of (part.content || [])) { const r = tryJson(c.text); if (r) return r; }\n  return tryJson(o.text) || tryJson(o.message?.content) || tryJson(o) || null;\n};\nconst jobs = $('Collect Jobs').all();\nconst today = new Date().toISOString().slice(0, 10);\nconst out = [];\n$input.all().forEach((item, i) => {\n  const j = jobs[i]?.json;\n  if (!j) return;\n  const ai = parse(item.json || {});\n  if (!ai || ai.decision !== 'keep' || Number(ai.fit_score) < MIN_FIT) return;\n  const bits = [];\n  if (ai.main_stack) bits.push('Main stack: ' + ai.main_stack);\n  if ((ai.required_missing || []).length) bits.push('Missing (required): ' + ai.required_missing.join(', '));\n  if ((ai.nice_to_have_missing || []).length) bits.push('Nice to have: ' + ai.nice_to_have_missing.join(', '));\n  if (ai.reason) bits.push(ai.reason);\n  bits.push('Apply: ' + (j.applyMethod === 'Email' ? 'email ' + j.applyVia : j.applyMethod === 'Simple form' ? 'simple form' : 'company site') + (j.via ? ' (found ' + j.via + ')' : ''));\n  out.push({ json: {\n    'Date Found': today,\n    'Source': 'Google Jobs',\n    'Title': j.title.slice(0, 150),\n    'Company': j.company || 'Not stated',\n    'Location': j.location || 'Remote',\n    'Salary': j.salary || '',\n    'Tags': String(j.tags || '').slice(0, 200),\n    'Posted': j.posted ? String(j.posted).slice(0, 10) : '',\n    'Match Score': Number(ai.fit_score),\n    'Matched On': (ai.matched_skills || []).join(', '),\n    'URL': j.url,\n    'Job ID': j.jobId,\n    'Status': 'New',\n    'Notes': bits.join(' | ').slice(0, 500),\n  } });\n});\nout.sort((a, b) => b.json['Match Score'] - a.json['Match Score']);\nreturn out;\n"
+      },
+      "id": "b63e0baf-1a8a-4a92-911d-d3f07eba8ee0",
+      "name": "Apply AI Verdict",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1472,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "YOUR_GOOGLE_SHEET_ID"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "list",
+          "value": 1731204600,
+          "cachedResultName": "Google Jobs"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {},
+          "matchingColumns": [],
+          "schema": []
+        },
+        "options": {}
+      },
+      "id": "b2df75be-17f6-476f-8966-27d2cd2174cc",
+      "name": "Add New Jobs",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        1696,
+        0
+      ],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "",
+          "name": "YOUR googleSheetsOAuth2Api credential"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Daily 7:35 AM": {
+      "main": [
+        [
+          {
+            "node": "Search Queries",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Search Queries": {
+      "main": [
+        [
+          {
+            "node": "Google Jobs",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Google Jobs": {
+      "main": [
+        [
+          {
+            "node": "Read Tab",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Tab": {
+      "main": [
+        [
+          {
+            "node": "Collect Jobs",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Collect Jobs": {
+      "main": [
+        [
+          {
+            "node": "AI Fit Check",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI Fit Check": {
+      "main": [
+        [
+          {
+            "node": "Apply AI Verdict",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Apply AI Verdict": {
+      "main": [
+        [
+          {
+            "node": "Add New Jobs",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {}
+}

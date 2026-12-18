@@ -1,0 +1,541 @@
+{
+  "name": "Startup Jobs",
+  "description": "Daily: startup jobs from HN job posts (YC startups) and startup.jobs (web search). Posted ≤7 days, remote and open to PH, AI-checked against Ryan's stack; matches go to the Startups tab. Login-only boards (Wellfound, YC) removed.",
+  "nodes": [
+    {
+      "id": "f686e257-62fd-4b09-9cb3-cc032e891404",
+      "name": "Daily 7:40 AM",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        80
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "40 7 * * *"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "dfcd20ce-ad42-4c1d-9748-ef38c200a40e",
+      "name": "YC Pages",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        224,
+        80
+      ],
+      "parameters": {
+        "jsCode": "// The Y Combinator job board needs a Work at a Startup account to apply, so it is no longer read.\n// This placeholder page returns no YC job data; the HN job posts below are still collected.\nreturn [{ json: { url: 'https://news.ycombinator.com/jobs' } }];\n"
+      }
+    },
+    {
+      "id": "3ad70471-24ce-448e-b9a2-b8d783aaf9b8",
+      "name": "Fetch YC",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        448,
+        80
+      ],
+      "parameters": {
+        "url": "={{ $json.url }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "User-Agent",
+              "value": "Mozilla/5.0 (personal job tracker; n8n)"
+            }
+          ]
+        },
+        "options": {
+          "batching": {
+            "batch": {
+              "batchSize": 1,
+              "batchInterval": 1000
+            }
+          },
+          "response": {
+            "response": {
+              "responseFormat": "text"
+            }
+          }
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "a7fb341f-cb9c-4a0c-9baa-f4690000841e",
+      "name": "HN Jobs",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        672,
+        80
+      ],
+      "parameters": {
+        "url": "=https://hn.algolia.com/api/v1/search_by_date?tags=job&hitsPerPage=100&numericFilters=created_at_i>{{ Math.floor(Date.now() / 1000) - 8 * 86400 }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "User-Agent",
+              "value": "Mozilla/5.0 (personal job tracker; n8n)"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "executeOnce": true,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "56ad4b30-9291-4441-8513-63831835216e",
+      "name": "Search Queries",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        896,
+        80
+      ],
+      "parameters": {
+        "jsCode": "// Web searches (past week) on startup.jobs, whose posts link straight to each startup's own application form.\n// Wellfound and Work at a Startup were removed: both need an account to apply.\nconst queries = [\n  'site:startup.jobs remote react developer',\n  'site:startup.jobs remote \"full stack\" engineer',\n  'site:startup.jobs remote \"react native\"',\n  'site:startup.jobs remote typescript engineer worldwide',\n  'site:startup.jobs remote python fastapi engineer',\n];\nreturn queries.map((q) => ({ json: { q } }));\n"
+      },
+      "executeOnce": true
+    },
+    {
+      "id": "9eea1d30-6cd6-4e16-8884-ffe9db30bbc7",
+      "name": "Search Startups",
+      "type": "@mendable/n8n-nodes-firecrawl.firecrawl",
+      "typeVersion": 1,
+      "position": [
+        1120,
+        80
+      ],
+      "parameters": {
+        "resource": "MapSearch",
+        "operation": "search",
+        "query": "={{ $json.q }}",
+        "limit": 20,
+        "tbs": "qdr:w",
+        "requestOptions": {
+          "batching": {
+            "batch": {
+              "batchSize": 1,
+              "batchInterval": 1500
+            }
+          }
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "a01edd26-2a03-4090-b589-5498cf33e3a8",
+      "name": "Read Tab",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        1344,
+        80
+      ],
+      "parameters": {
+        "operation": "read",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "YOUR_GOOGLE_SHEET_ID"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "list",
+          "value": 1731204500,
+          "cachedResultName": "Startups"
+        },
+        "options": {}
+      },
+      "executeOnce": true,
+      "alwaysOutputData": true,
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "",
+          "name": "YOUR googleSheetsOAuth2Api credential"
+        }
+      }
+    },
+    {
+      "id": "db5e21eb-6675-4962-b48c-954cb1e3b836",
+      "name": "Collect Jobs",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1568,
+        80
+      ],
+      "parameters": {
+        "jsCode": "// ===== Startup jobs: YC job board, Hacker News job posts (YC startups), and web search (Wellfound, Work at a Startup, startup.jobs) =====\nconst MAX_AGE_DAYS = 7;     // posted in the last 7 days\nconst MAX_AI_JOBS = 40;\n\nconst ROLE = /\\b(developer|engineer|programmer|dev|architect|member of technical staff|mts)\\b/i;\nconst NOT_ROLE = /\\b(manager|director|head of|vp|recruit\\w*|sales|designer|marketing|intern(ship)?|support|qa|tester|data engineer|data scientist|devops|sre|machine learning|ml engineer|research|security|infrastructure|platform engineer|embedded|firmware|hardware|compiler|distributed systems|solutions engineer|forward deployed)\\b/i;\nconst OUT_TITLE = /\\b(java(?!script)|golang|go\\b(?=\\s*(\\)|engineer|developer))|ruby|rails|php|laravel|\\.net|c#|c\\+\\+|angular|vue|flutter|swift|kotlin|rust|scala|elixir|salesforce)\\b/i;\nconst LOCATION_OK = /(worldwide|anywhere|global|philippines|\\bph\\b|asia|apac|south[- ]?east asia|\\bsea\\b|gmt\\s?\\+\\s?8|utc\\s?\\+\\s?8)/i;\n\nconst dec = (s) => String(s || '').replace(/&quot;/g, '\"').replace(/&#39;/g, \"'\").replace(/&#x27;/g, \"'\").replace(/&#x2F;/g, '/')\n  .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');\nconst strip = (h) => dec(String(h || '').replace(/<p>/gi, '\\n').replace(/<[^>]+>/g, ' ')).replace(/[ \\t]+/g, ' ').trim();\nconst norm = (s) => String(s || '').toLowerCase().replace(/\\(.*?\\)/g, ' ').replace(/[^a-z0-9]+/g, ' ').trim();\nconst ageDays = (s) => {\n  s = String(s || '').toLowerCase().trim();\n  if (!s) return null;\n  if (/second|minute|hour|just now|today/.test(s)) return 0;\n  if (/^(a|about a|about 1) day|^1 day|yesterday/.test(s)) return 1;\n  const d = s.match(/(\\d+)\\s*day/); if (d) return Number(d[1]);\n  const w = s.match(/(\\d+)\\s*week/); if (w) return Number(w[1]) * 7;\n  if (/week/.test(s)) return 7;\n  return 999;   // months / years\n};\nconst read = (name) => { try { return $(name).all(); } catch (e) { return []; } };\nconst remoteOk = (loc) => {\n  const parts = String(loc || '').split(/\\s*\\/\\s*/).filter((p) => /remote/i.test(p));\n  if (!parts.length) return false;\n  return parts.some((p) => { const inner = (p.match(/\\(([^)]*)\\)/) || [])[1]; return !inner || LOCATION_OK.test(inner); });\n};\nconst isoDaysAgo = (n) => new Date(Date.now() - n * 86400000).toISOString();\n\n// Already in the Startups tab\nconst seenIds = new Set(); const seenKeys = new Set();\nfor (const r of $input.all()) {\n  const row = r.json || {};\n  if (row['Job ID']) seenIds.add(String(row['Job ID']));\n  if (row['Company'] || row['Title']) seenKeys.add(`${norm(String(row['Company']).replace(/\\(yc.*?\\)/i, ''))}|${norm(row['Title'])}`);\n}\nconst out = [];\nconst add = (j) => {\n  const key = `${norm(j.companyPlain)}|${norm(j.title)}`;\n  if (seenIds.has(j.jobId) || seenKeys.has(key)) return;\n  seenIds.add(j.jobId); seenKeys.add(key);\n  out.push({ json: j });\n};\n\n// 1) Y Combinator job board pages (job list is embedded in the page as JSON)\nfor (const page of read('Fetch YC')) {\n  const body = String(page.json.data ?? page.json.body ?? '');\n  const m = body.match(/data-page=\"([^\"]+)\"/);\n  if (!m) continue;\n  let props; try { props = JSON.parse(dec(m[1])).props || {}; } catch (e) { continue; }\n  for (const p of props.jobPostings || []) {\n    const age = ageDays(p.createdAt);\n    if (age === null || age > MAX_AGE_DAYS) continue;\n    if (p.role && p.role !== 'eng') continue;\n    if (!ROLE.test(p.title) || NOT_ROLE.test(p.title) || OUT_TITLE.test(p.title)) continue;\n    if (!remoteOk(p.location)) continue;\n    add({\n      jobId: `yc:${p.id}`, source: 'YC Startups', companyPlain: p.companyName,\n      company: `${p.companyName} (YC ${p.companyBatchName || ''})`.replace(' ()', ''),\n      title: p.title, location: p.location, salary: p.salaryRange || '',\n      description: `${p.companyOneLiner || ''}\\nType: ${p.type} · ${p.roleSpecificType || ''} · Experience: ${p.minExperience || ''} · Visa: ${p.visa || ''} · Skills: ${(p.skills || []).join(', ')}`,\n      posted: isoDaysAgo(age), url: `https://www.ycombinator.com${p.url}`, detailUrl: `https://www.ycombinator.com${p.url}`,\n    });\n  }\n}\n\n// 2) Hacker News job posts (YC startups), last 7 days\nfor (const h of (read('HN Jobs')[0]?.json.hits || [])) {\n  const t = h.created_at_i ? h.created_at_i * 1000 : new Date(h.created_at).getTime();\n  if (Date.now() - t > MAX_AGE_DAYS * 86400000) continue;\n  const title = String(h.title || '');\n  if (!ROLE.test(title) || NOT_ROLE.test(title) || OUT_TITLE.test(title)) continue;\n  const company = title.split(/\\s+(is hiring|hiring|\\(yc)/i)[0].trim();\n  const role = (title.match(/hiring:?\\s*(?:an?\\s)?(.+)$/i) || [])[1] || title;\n  const url = h.url || `https://news.ycombinator.com/item?id=${h.objectID}`;\n  add({\n    jobId: `hnjob:${h.objectID}`, source: 'HN Jobs (YC)', companyPlain: company,\n    company: (title.match(/^(.*?\\(YC [A-Z]\\d+\\))/) || [])[1] || company,\n    title: role.trim().slice(0, 150), location: '', salary: '',\n    description: `${title}\\n${strip(h.story_text || '')}`.slice(0, 5000),\n    posted: new Date(t).toISOString(), url,\n    detailUrl: /ycombinator\\.com\\/companies\\/[^/]+\\/jobs\\//.test(url) ? url : '',\n  });\n}\n\n// 3) Web search results (past week): Wellfound, Work at a Startup, startup.jobs\nconst found = [];\nconst walk = (v) => {\n  if (!v) return;\n  if (Array.isArray(v)) { v.forEach(walk); return; }\n  if (typeof v === 'object') {\n    if (typeof v.url === 'string') found.push({ url: v.url, title: v.title || v.metadata?.title || '', description: v.description || v.snippet || '' });\n    for (const k of Object.keys(v)) if (v[k] && typeof v[k] === 'object') walk(v[k]);\n  }\n};\nread('Search Startups').forEach((s) => walk(s.json));\nfor (const f of found) {\n  const url = String(f.url);\n  let jobId = '', src = '';\n  let m;\n  if ((m = url.match(/wellfound\\.com\\/(?:company\\/[^/]+\\/)?jobs\\/(\\d+)/))) { jobId = `wellfound:${m[1]}`; src = 'Wellfound (search)'; }\n  else if ((m = url.match(/workatastartup\\.com\\/jobs\\/(\\d+)/))) { jobId = `yc:${m[1]}`; src = 'YC Startups (search)'; }\n  else if ((m = url.match(/startup\\.jobs\\/([a-z0-9-]+-\\d+)(?:[/?#]|$)/i))) { jobId = `startupjobs:${m[1]}`; src = 'startup.jobs (search)'; }\n  else continue;\n  const rawTitle = dec(f.title).replace(/\\s*[|·-]\\s*(wellfound|startup\\.jobs|work at a startup|y combinator).*$/i, '').trim();\n  // \"Full Stack Engineer at Acme\" / \"Acme is hiring a Full Stack Engineer\"\n  let title = rawTitle; let company = '';\n  let mm;\n  if ((mm = rawTitle.match(/^(.*?)\\s+(?:at|@)\\s+(.+)$/i))) { title = mm[1]; company = mm[2]; }\n  else if ((mm = rawTitle.match(/^(.+?)\\s+is hiring:?\\s*(?:an?\\s)?(.+)$/i))) { company = mm[1]; title = mm[2]; }\n  if (!ROLE.test(title) || NOT_ROLE.test(title) || OUT_TITLE.test(title)) continue;\n  const snippet = dec(f.description);\n  // Search snippets are short, so only keep posts that clearly say remote work is open worldwide / APAC / Philippines.\n  const blob = `${rawTitle} ${snippet}`;\n  const OPEN = /remote\\s*\\(\\s*(everywhere|worldwide|anywhere|global|apac|asia|philippines)|remote only|fully remote(?! in)|100% remote|work from anywhere|anywhere in the world|worldwide|hires remotely in[^.]*(everywhere|philippines|asia|apac)/i;\n  const LOCKED = /remote\\s*\\(\\s*(?!\\s*(everywhere|worldwide|anywhere|global|apac|asia|philippines))[a-z]|hires remotely in\\s+(?!.*(everywhere|philippines|asia|apac))|\\b(on-?site|hybrid|clearance|ts\\/\\/sci|polygraph|equity only|equity-only|unpaid)\\b/i;\n  if (!OPEN.test(blob) || LOCKED.test(blob)) continue;\n  const place = (company.match(/\\s*•\\s*(.+)$/) || [])[1] || '';\n  company = company.replace(/\\s*•\\s*.+$/, '');\n  add({\n    jobId, source: src, companyPlain: company, company, title: title.slice(0, 150), location: place ? `Remote (company in ${place})` : 'Remote', salary: '',\n    description: `${rawTitle}\\n${snippet}`.slice(0, 3000),\n    posted: '', postedNote: 'past week (search)', url, detailUrl: '',\n  });\n}\n\nconst order = { 'YC Startups': 0, 'HN Jobs (YC)': 1 };\nout.sort((a, b) => (order[a.json.source] ?? 2) - (order[b.json.source] ?? 2));\nreturn out.slice(0, MAX_AI_JOBS);\n"
+      }
+    },
+    {
+      "id": "8745eec7-6fec-469f-a02e-9b29079e3eb0",
+      "name": "Needs Detail?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1792,
+        80
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.detailUrl }}",
+              "operator": {
+                "type": "string",
+                "operation": "notEmpty",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        }
+      }
+    },
+    {
+      "id": "7e2c6027-55db-4ec6-a1bb-656956f92fdc",
+      "name": "Get Detail",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2016,
+        0
+      ],
+      "parameters": {
+        "url": "={{ $json.detailUrl }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "User-Agent",
+              "value": "Mozilla/5.0 (personal job tracker; n8n)"
+            }
+          ]
+        },
+        "options": {
+          "batching": {
+            "batch": {
+              "batchSize": 1,
+              "batchInterval": 800
+            }
+          },
+          "response": {
+            "response": {
+              "responseFormat": "text"
+            }
+          }
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "0adcc34f-031a-4bf5-b296-f8a101d85d80",
+      "name": "Attach Detail",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2240,
+        0
+      ],
+      "parameters": {
+        "jsCode": "// Put the full YC job description back onto each job (and re-check the real posting age).\nconst dec = (s) => String(s || '').replace(/&quot;/g, '\"').replace(/&#39;/g, \"'\").replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');\nconst jobs = $('Needs Detail?').all(0, 0);\nconst idxOf = (item) => { const p = Array.isArray(item.pairedItem) ? item.pairedItem[0] : item.pairedItem; return typeof p?.item === 'number' ? p.item : 0; };\nreturn $input.all().map((item) => {\n  const j = jobs[idxOf(item)]?.json || {};\n  const body = String(item.json.data ?? item.json.body ?? '');\n  const m = body.match(/data-page=\"([^\"]+)\"/);\n  let desc = '', extra = '';\n  if (m) {\n    try {\n      const p = JSON.parse(dec(m[1])).props || {};\n      desc = String(p.job?.description || '');\n      extra = `Company: ${p.company?.one_liner || ''} · team size ${p.company?.team_size || '?'} · based in ${p.company?.location || '?'}`;\n    } catch (e) { /* keep list info */ }\n  }\n  return { json: { ...j, description: `${j.description}\\n${extra}\\n\\n${desc}`.slice(0, 6000) } };\n});\n"
+      }
+    },
+    {
+      "id": "0df887ed-5317-492e-b539-fea6204ffc55",
+      "name": "Combine Jobs",
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3,
+      "position": [
+        2464,
+        80
+      ],
+      "parameters": {
+        "numberInputs": 2
+      }
+    },
+    {
+      "id": "1cbe810d-f86f-469e-aecf-c9336c67425a",
+      "name": "AI Fit Check",
+      "type": "@n8n/n8n-nodes-langchain.openAi",
+      "typeVersion": 2.3,
+      "position": [
+        2688,
+        80
+      ],
+      "parameters": {
+        "resource": "text",
+        "operation": "response",
+        "modelId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "gpt-4o-mini"
+        },
+        "responses": {
+          "values": [
+            {
+              "content": "=Startup job from {{ $json.source }}\nTitle: {{ $json.title }}\nCompany: {{ $json.company }}\nLocation: {{ $json.location || 'not stated' }}\nSalary: {{ $json.salary }}\n\nDetails:\n{{ $json.description }}",
+              "role": "user",
+              "type": "text"
+            }
+          ]
+        },
+        "simplify": true,
+        "options": {
+          "instructions": "You screen startup job posts (Y Combinator startups, Hacker News job posts, Wellfound, startup.jobs) for one candidate and decide if he fits the job's tech stack AND can be hired from where he lives.\n\nCandidate: Ryan, Full Stack Web & Mobile Developer, about 3 years of professional experience, lives in the Philippines (UTC+8), works remotely for international companies.\nSkills from his resume: TypeScript, JavaScript, Python, HTML, CSS, React, Next.js, Node.js, Express.js, FastAPI, SvelteKit, React Native (Expo), MongoDB, Supabase, PostgreSQL, Prisma, SQLAlchemy, Redis, GraphQL, AWS (EC2, S3), Serverless, Docker, CI/CD with GitHub Actions, Stripe, Vercel, App Store and Google Play releases, building AI-powered apps.\n\nRules:\n1. Identify the job's MAIN stack: the primary language(s) and framework(s) used every day.\n2. If the main stack is outside his skills (Go, Java, Ruby on Rails, PHP/Laravel, .NET, Angular, Vue, Flutter, native Swift/Kotlin, Rust, C++, Elixir), decision is \"drop\".\n3. Out-of-scope tech listed only as a plus does NOT cause a drop. Put it in nice_to_have_missing. Required tech he lacks goes in required_missing; a required core language or framework he lacks means drop.\n4. LOCATION: drop if onsite or hybrid, or if remote is limited to countries or regions that exclude the Philippines/APAC (US only, US/Canada, EU only, India only, LATAM only). A YC \"Visa: US citizen/visa only\" together with a US location usually means US-based only: drop unless the post clearly says it hires internationally. Plain \"Remote\", worldwide, anywhere, APAC or Asia is fine.\n5. If you only get a title and a short snippet (web search results): keep it only if the snippet says the remote role is open worldwide, everywhere, APAC, Asia or the Philippines, and the title clearly fits his stack; then use fit_score 60-75 and say \"check the full post\". A city, a country-limited remote (e.g. Remote (US), Remote (India)) or a security clearance means drop.\n6. fit_score 0-100 for how well his resume covers the REQUIRED stack. 80+ strong, 60-79 good with small gaps, below 60 poor.\n7. decision is \"keep\" only if the main stack is his, the location works, and fit_score is 60 or more.\n8. Do not judge seniority, salary or equity.\n9. reason: one short sentence a busy reader can scan.",
+          "maxTokens": 400,
+          "temperature": 0,
+          "textFormat": {
+            "textOptions": {
+              "name": "job_fit",
+              "schema": "{\"type\": \"object\", \"additionalProperties\": false, \"required\": [\"fit_score\", \"decision\", \"main_stack\", \"matched_skills\", \"required_missing\", \"nice_to_have_missing\", \"reason\"], \"properties\": {\"fit_score\": {\"type\": \"integer\"}, \"decision\": {\"type\": \"string\", \"enum\": [\"keep\", \"drop\"]}, \"main_stack\": {\"type\": \"string\"}, \"matched_skills\": {\"type\": \"array\", \"items\": {\"type\": \"string\"}}, \"required_missing\": {\"type\": \"array\", \"items\": {\"type\": \"string\"}}, \"nice_to_have_missing\": {\"type\": \"array\", \"items\": {\"type\": \"string\"}}, \"reason\": {\"type\": \"string\"}}}",
+              "strict": true,
+              "type": "json_schema"
+            }
+          }
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 2000,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "826dae2e-18bd-41a5-bfc9-10b5182b2284",
+      "name": "Apply AI Verdict",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3040,
+        80
+      ],
+      "parameters": {
+        "jsCode": "// ===== Keep only startup jobs the AI says fit your resume =====\nconst MIN_FIT = 60;\nconst parse = (o) => {\n  const tryJson = (v) => {\n    if (v && typeof v === 'object' && 'fit_score' in v) return v;\n    if (typeof v !== 'string') return null;\n    try { return JSON.parse(v.replace(/^```(json)?\\s*|\\s*```$/g, '')); } catch { return null; }\n  };\n  for (const part of (o.output || [])) for (const c of (part.content || [])) { const r = tryJson(c.text); if (r) return r; }\n  return tryJson(o.text) || tryJson(o.message?.content) || tryJson(o) || null;\n};\nconst jobs = $('Combine Jobs').all();\nconst today = new Date().toISOString().slice(0, 10);\nconst out = [];\n$input.all().forEach((item, i) => {\n  const j = jobs[i]?.json;\n  if (!j) return;\n  const ai = parse(item.json || {});\n  if (!ai) return;\n  if (ai.decision !== 'keep' || Number(ai.fit_score) < MIN_FIT) return;\n  const bits = [];\n  if (ai.main_stack) bits.push(`Main stack: ${ai.main_stack}`);\n  if ((ai.required_missing || []).length) bits.push(`Missing (required): ${ai.required_missing.join(', ')}`);\n  if ((ai.nice_to_have_missing || []).length) bits.push(`Nice to have: ${ai.nice_to_have_missing.join(', ')}`);\n  if (ai.reason) bits.push(ai.reason);\n  if (j.postedNote) bits.unshift('Found by web search (past week): open it to confirm the date');\n  out.push({ json: {\n    'Date Found': today,\n    'Source': j.source,\n    'Title': (ai.role_title || j.title).slice(0, 150),\n    'Company': j.company || ai.company || 'Not stated',\n    'Location': j.location || ai.location || 'Not stated',\n    'Salary': j.salary || ai.salary || '',\n    'Tags': '',\n    'Posted': j.posted ? String(j.posted).slice(0, 10) : (j.postedNote || ''),\n    'Match Score': Number(ai.fit_score),\n    'Matched On': (ai.matched_skills || []).join(', '),\n    'URL': j.url,\n    'Job ID': j.jobId,\n    'Status': 'New',\n    'Notes': bits.join(' | ').slice(0, 500),\n  } });\n});\nout.sort((a, b) => b.json['Match Score'] - a.json['Match Score']);\nreturn out;\n"
+      }
+    },
+    {
+      "id": "4245d4f7-ffcf-4b2c-be33-c86a49cdec1a",
+      "name": "Add New Jobs",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        3264,
+        80
+      ],
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "YOUR_GOOGLE_SHEET_ID"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "list",
+          "value": 1731204500,
+          "cachedResultName": "Startups"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {},
+          "matchingColumns": [],
+          "schema": []
+        },
+        "options": {}
+      },
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "",
+          "name": "YOUR googleSheetsOAuth2Api credential"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Daily 7:40 AM": {
+      "main": [
+        [
+          {
+            "node": "YC Pages",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "YC Pages": {
+      "main": [
+        [
+          {
+            "node": "Fetch YC",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch YC": {
+      "main": [
+        [
+          {
+            "node": "HN Jobs",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HN Jobs": {
+      "main": [
+        [
+          {
+            "node": "Search Queries",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Search Queries": {
+      "main": [
+        [
+          {
+            "node": "Search Startups",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Search Startups": {
+      "main": [
+        [
+          {
+            "node": "Read Tab",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Tab": {
+      "main": [
+        [
+          {
+            "node": "Collect Jobs",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Collect Jobs": {
+      "main": [
+        [
+          {
+            "node": "Needs Detail?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Needs Detail?": {
+      "main": [
+        [
+          {
+            "node": "Get Detail",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Combine Jobs",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "Get Detail": {
+      "main": [
+        [
+          {
+            "node": "Attach Detail",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Attach Detail": {
+      "main": [
+        [
+          {
+            "node": "Combine Jobs",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Combine Jobs": {
+      "main": [
+        [
+          {
+            "node": "AI Fit Check",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI Fit Check": {
+      "main": [
+        [
+          {
+            "node": "Apply AI Verdict",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Apply AI Verdict": {
+      "main": [
+        [
+          {
+            "node": "Add New Jobs",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {}
+}

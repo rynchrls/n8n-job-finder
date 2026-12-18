@@ -1,0 +1,752 @@
+{
+  "name": "Company Careers Watcher",
+  "description": "Daily: checks the career pages (Greenhouse, Lever, Ashby) of companies in the Company Watchlist data table, filters to recent remote roles open to the Philippines in Ryan's stack, runs an AI fit check against his resume, and appends matches to the 'Compan",
+  "nodes": [
+    {
+      "id": "81d1d607-c60b-414e-8525-0abbf5a461e6",
+      "name": "Daily 7:30 AM",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        96
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "30 7 * * *"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "b168b8a8-e80e-45c9-8283-fda88ff03b0f",
+      "name": "Get Companies",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        224,
+        96
+      ],
+      "parameters": {
+        "resource": "row",
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "YOUR_DATA_TABLE_ID"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "condition": "isTrue",
+              "keyName": "active"
+            },
+            {
+              "condition": "neq",
+              "keyName": "slug",
+              "keyValue": "jobgether"
+            }
+          ]
+        },
+        "returnAll": true
+      }
+    },
+    {
+      "id": "c284f77a-90bd-4812-abef-1d05d05f7f35",
+      "name": "AI Fit Check",
+      "type": "@n8n/n8n-nodes-langchain.openAi",
+      "typeVersion": 2.3,
+      "position": [
+        1344,
+        192
+      ],
+      "parameters": {
+        "resource": "text",
+        "operation": "response",
+        "modelId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "gpt-4o-mini"
+        },
+        "responses": {
+          "values": [
+            {
+              "content": "=Job title: {{ $json.title }}\nCompany: {{ $json.company }}\nLocation: {{ $json.location }}\nSalary: {{ $json.salary }}\nTags: {{ $json.tags }}\nOut-of-scope tech mentioned in the post (decide if required or just a plus): {{ ($json.outOfScopeMentions || []).join(', ') || 'none' }}\n\nJob description:\n{{ $json.description }}",
+              "role": "user",
+              "type": "text"
+            }
+          ]
+        },
+        "simplify": true,
+        "options": {
+          "instructions": "You screen remote job posts for one candidate and decide if he fits the job's tech stack AND can be hired from where he lives.\n\nCandidate: Ryan, Full Stack Web & Mobile Developer, about 3 years of professional experience, lives in the Philippines (UTC+8), works remotely for international companies.\nSkills from his resume: TypeScript, JavaScript, Python, HTML, CSS, React, Next.js, Node.js, Express.js, FastAPI, SvelteKit, React Native (Expo), MongoDB, Supabase, PostgreSQL, Prisma, SQLAlchemy, Redis, GraphQL, WordPress, AWS (EC2, S3), Serverless, Docker, CI/CD with GitHub Actions, Stripe, Vercel, App Store and Google Play releases, building AI-powered apps.\n\nRules:\n1. Identify the job's MAIN stack: the primary language(s) and framework(s) the person will write every day.\n2. If the main stack is outside his skills (for example a Go, Java, Ruby on Rails, PHP/Laravel, .NET, Angular, Vue, Flutter or native Swift/Kotlin role), decision is \"drop\".\n3. Out-of-scope tech listed only as a plus, nice to have, bonus or familiarity does NOT cause a drop. Put it in nice_to_have_missing.\n4. Put tech that is clearly required but not on his resume in required_missing. One minor required tool is fine; a required core language or framework he lacks is not.\n5. LOCATION: if the post says candidates must live or have work authorization in specific countries or regions that do not include the Philippines or APAC (for example US only, EU/EMEA only, Canada only, LATAM only, must overlap US hours fully with US residency), decision is \"drop\" and say so in reason. Worldwide, APAC, Asia, or timezone-overlap requirements he can meet are fine.\n6. fit_score 0-100: how well his resume covers the REQUIRED stack. 80+ strong match, 60-79 good match with small gaps, below 60 poor.\n7. decision is \"keep\" only if the main stack is his, the location works, and fit_score is 60 or more.\n8. Do not judge seniority or salary.\n9. reason: one short sentence a busy reader can scan.",
+          "maxTokens": 400,
+          "temperature": 0,
+          "textFormat": {
+            "textOptions": {
+              "name": "job_fit",
+              "schema": "{\"type\":\"object\",\"additionalProperties\":false,\"required\":[\"fit_score\",\"decision\",\"main_stack\",\"matched_skills\",\"required_missing\",\"nice_to_have_missing\",\"reason\"],\"properties\":{\"fit_score\":{\"type\":\"integer\"},\"decision\":{\"type\":\"string\",\"enum\":[\"keep\",\"drop\"]},\"main_stack\":{\"type\":\"string\"},\"matched_skills\":{\"type\":\"array\",\"items\":{\"type\":\"string\"}},\"required_missing\":{\"type\":\"array\",\"items\":{\"type\":\"string\"}},\"nice_to_have_missing\":{\"type\":\"array\",\"items\":{\"type\":\"string\"}},\"reason\":{\"type\":\"string\"}}}",
+              "strict": true,
+              "type": "json_schema"
+            }
+          }
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 2000,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "02dd3212-e457-4bc4-ab22-805ce53a2406",
+      "name": "Apply AI Verdict",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1696,
+        192
+      ],
+      "parameters": {
+        "jsCode": "// ===== Step 3: keep only jobs the AI says fit your resume =====\nconst MIN_FIT = 60;   // AI fit score (0-100) needed to land in the sheet\n\nconst parse = (o) => {\n  // The OpenAI node returns output[].content[].text; the text can be a JSON string or an object.\n  const tryJson = (v) => {\n    if (v && typeof v === 'object' && 'fit_score' in v) return v;\n    if (typeof v !== 'string') return null;\n    try { return JSON.parse(v.replace(/^```(json)?\\s*|\\s*```$/g, '')); } catch { return null; }\n  };\n  for (const part of (o.output || [])) for (const c of (part.content || [])) {\n    const r = tryJson(c.text); if (r) return r;\n  }\n  return tryJson(o.text) || tryJson(o.message?.content) || tryJson(o) || null;\n};\n\nconst jobs = $('Skill Filter').all();\nconst today = new Date().toISOString().slice(0, 10);\nconst out = [];\n\n$input.all().forEach((item, i) => {\n  const j = jobs[i]?.json;\n  if (!j) return;\n  const ai = parse(item.json || {});\n  let score, matched, notes;\n  if (ai) {\n    if (ai.decision !== 'keep' || Number(ai.fit_score) < MIN_FIT) return;\n    score = Number(ai.fit_score);\n    matched = (ai.matched_skills || []).join(', ');\n    const bits = [];\n    if (ai.main_stack) bits.push(`Main stack: ${ai.main_stack}`);\n    if ((ai.required_missing || []).length) bits.push(`Missing (required): ${ai.required_missing.join(', ')}`);\n    if ((ai.nice_to_have_missing || []).length) bits.push(`Nice to have: ${ai.nice_to_have_missing.join(', ')}`);\n    if (ai.reason) bits.push(ai.reason);\n    notes = bits.join(' | ');\n  } else {\n    // AI call failed: keep the job, flagged, so nothing good is silently lost\n    score = j.ruleScore;\n    matched = (j.ruleSkills || []).join(', ');\n    notes = 'AI check failed: review manually';\n  }\n  out.push({\n    json: {\n      'Date Found': today,\n      'Source': j.source,\n      'Title': j.title,\n      'Company': j.company,\n      'Location': j.location || 'Not stated',\n      'Salary': j.salary || '',\n      'Tags': String(j.tags || '').slice(0, 200),\n      'Posted': j.posted ? String(j.posted).slice(0, 10) : '',\n      'Match Score': score,\n      'Matched On': matched,\n      'URL': j.url,\n      'Job ID': j.jobId,\n      'Status': 'New',\n      'Notes': notes.slice(0, 500),\n    },\n  });\n});\n\nout.sort((a, b) => b.json['Match Score'] - a.json['Match Score']);\nreturn out;\n"
+      }
+    },
+    {
+      "id": "f6f452e4-c9a0-4ae0-902d-0b20adc1b6c8",
+      "name": "Add New Jobs",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        1920,
+        192
+      ],
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "YOUR_GOOGLE_SHEET_ID"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "id",
+          "value": "1910879003"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {},
+          "matchingColumns": [],
+          "schema": []
+        },
+        "options": {}
+      },
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "",
+          "name": "YOUR googleSheetsOAuth2Api credential"
+        }
+      }
+    },
+    {
+      "id": "3ee366e9-1339-4400-96cb-b9940c957712",
+      "name": "Needs Description?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1700,
+        300
+      ],
+      "parameters": {
+        "conditions": {
+          "combinator": "and",
+          "conditions": [
+            {
+              "id": "gh",
+              "leftValue": "={{ $json.needsDetail }}",
+              "operator": {
+                "operation": "true",
+                "singleValue": true,
+                "type": "boolean"
+              },
+              "rightValue": ""
+            }
+          ],
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          }
+        },
+        "looseTypeValidation": true,
+        "options": {}
+      }
+    },
+    {
+      "id": "d91e5266-2984-4f52-8bc3-e68685fc5268",
+      "name": "Get Description",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1950,
+        200
+      ],
+      "parameters": {
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "User-Agent",
+              "value": "Mozilla/5.0 (personal job tracker; n8n)"
+            }
+          ]
+        },
+        "options": {
+          "batching": {
+            "batch": {
+              "batchInterval": 300,
+              "batchSize": 8
+            }
+          }
+        },
+        "sendHeaders": true,
+        "url": "=https://boards-api.greenhouse.io/v1/boards/{{ $json.slug }}/jobs/{{ $json.ghId }}"
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "f89f75a3-c96b-4bd1-9fad-c95bb685551e",
+      "name": "Attach Description",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2200,
+        200
+      ],
+      "parameters": {
+        "jsCode": "// Put the full Greenhouse description back onto each job.\nconst decode = (s) => String(s || '')\n  .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '\"')\n  .replace(/&#39;/g, \"'\").replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&');\nconst strip = (html) => decode(html).replace(/<[^>]+>/g, ' ').replace(/\\s+/g, ' ').trim();\nconst jobs = $('Needs Description?').all(0, 0);\nconst idxOf = (item) => {\n  const p = Array.isArray(item.pairedItem) ? item.pairedItem[0] : item.pairedItem;\n  return typeof p?.item === 'number' ? p.item : 0;\n};\nreturn $input.all().map((item) => {\n  const j = jobs[idxOf(item)]?.json || {};\n  const d = item.json || {};\n  return { json: { ...j, description: d.error ? '' : strip(d.content).slice(0, 6000) } };\n});\n"
+      }
+    },
+    {
+      "id": "b1abddf2-629e-46d6-81dc-7678f22cb72f",
+      "name": "Combine Jobs",
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3,
+      "position": [
+        2450,
+        300
+      ],
+      "parameters": {
+        "numberInputs": 2
+      }
+    },
+    {
+      "id": "0f671541-3b14-4e50-a254-5b6906f64430",
+      "name": "Skill Filter",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2700,
+        300
+      ],
+      "parameters": {
+        "jsCode": "// ===== Step 1b: your-stack check on the full description =====\nconst MAX_AGE_DAYS = 7;          // only jobs posted in the last week\nconst STRICT_LOCATION = true;    // keep only jobs open to PH / APAC / worldwide\nconst MIN_SKILL_HITS = 2;        // at least this many of your skills must appear in the post\nconst MAX_AI_JOBS = 40;          // cap on AI checks per run (best rule matches go first)\n\n// Your stack, from your resume. Label -> phrases.\nconst MY_SKILLS = {\n  'TypeScript': ['typescript'], 'JavaScript': ['javascript'], 'Python': ['python'],\n  'React': ['react', 'reactjs', 'react.js'], 'Next.js': ['next.js', 'nextjs'],\n  'Node.js': ['node', 'node.js', 'nodejs'], 'Express': ['express.js', 'expressjs'],\n  'FastAPI': ['fastapi'], 'SvelteKit': ['sveltekit', 'svelte'],\n  'React Native': ['react native', 'react-native'], 'Expo': ['expo'],\n  'MongoDB': ['mongodb', 'mongo', 'mern'], 'Supabase': ['supabase'],\n  'PostgreSQL': ['postgres', 'postgresql'], 'Prisma': ['prisma'], 'SQLAlchemy': ['sqlalchemy'],\n  'Redis': ['redis'], 'GraphQL': ['graphql'], 'AWS': ['aws', 'ec2', 's3', 'lambda'],\n  'Serverless': ['serverless'], 'Docker': ['docker'], 'CI/CD': ['github actions', 'ci/cd'],\n  'Stripe': ['stripe'], 'Vercel': ['vercel'],\n};\n// Core languages/frameworks you don't have. In the TITLE they mean the main stack -> drop.\n// In the description they are only flagged, and the AI decides if they are required or a plus.\nconst OUT_OF_SCOPE = {\n  'Java': [/\\bjava\\b(?!\\s*script)/i, /\\bspring( boot)?\\b/i], 'Go': [/\\bgolang\\b/i, /\\bgo\\b(?=\\s*(\\/|,|\\)|developer|engineer|backend|services|microservices|experience))/i],\n  'Ruby/Rails': [/\\bruby\\b/i, /\\brails\\b/i], 'PHP/Laravel': [/\\bphp\\b/i, /\\blaravel\\b/i, /\\bsymfony\\b/i],\n  '.NET/C#': [/\\.net\\b/i, /\\bc#/i, /\\basp\\.net\\b/i], 'Angular': [/\\bangular\\b/i], 'Vue': [/\\bvue(\\.js|js)?\\b/i, /\\bnuxt\\b/i],\n  'Flutter': [/\\bflutter\\b/i, /\\bdart\\b/i], 'Swift (native iOS)': [/\\bswift(ui)?\\b/i], 'Kotlin (native Android)': [/\\bkotlin\\b/i],\n  'Rust': [/\\brust\\b/i], 'Scala': [/\\bscala\\b/i], 'Elixir': [/\\belixir\\b/i, /\\bphoenix\\b/i], 'C++': [/c\\+\\+/i],\n  'Django': [/\\bdjango\\b/i], 'Salesforce': [/\\bsalesforce\\b/i, /\\bapex\\b/i],\n};\nconst ROLE = /\\b(developer|engineer|programmer|dev|architect)\\b/i;\nconst NOT_ROLE = /\\b(manager|director|recruit\\w*|sales|designer|marketing|intern(ship)?|support|qa|tester|teacher|tutor|trainer|instructor|annotat\\w*|data engineer|devops|sre|machine learning|ml engineer)\\b/i;\nconst LOCATION_OK = /(worldwide|anywhere|global|philippines|\\bph\\b|asia|apac|south[- ]?east asia|\\bsea\\b|gmt\\s?\\+\\s?8|utc\\s?\\+\\s?8|^remote$)/i;\n// ========================================================\n\nconst esc = (s) => s.replace(/[.*+?^${}()|[\\]\\\\]/g, '\\\\$&');\nconst SKILL_RE = Object.entries(MY_SKILLS).map(([label, words]) => [\n  label, new RegExp(`(^|[^a-z0-9])(${words.map(esc).join('|')})(?![a-z0-9])`, 'i'),\n]);\nconst strip = (html) => String(html || '').replace(/<[^>]+>/g, ' ').replace(/&nbsp;/g, ' ').replace(/\\s+/g, ' ').trim();\nconst norm = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();\nconst findOut = (text) => Object.entries(OUT_OF_SCOPE).filter(([, res]) => res.some((re) => re.test(text))).map(([k]) => k);\n\nconst out = [];\nfor (const item of $input.all()) {\n  const j = item.json || {};\n  if (!j.jobId || !j.title) continue;\n  const desc = strip(j.description);\n  const body = `${j.tags} ${desc}`;\n  const titleHits = SKILL_RE.filter(([, re]) => re.test(j.title)).map(([l]) => l);\n  const bodyHits = SKILL_RE.filter(([, re]) => !re.test(j.title) && re.test(body)).map(([l]) => l);\n  const hits = [...titleHits, ...bodyHits];\n  const generic = /full[- ]?stack|front[- ]?end|back[- ]?end|software|web|mobile|application|product|platform|founding|\\bapp\\b|\\bui\\b/i.test(j.title);\n  if (hits.length < MIN_SKILL_HITS) continue;\n  if (!titleHits.length && !generic) continue;\n  out.push({ json: {\n    ...j,\n    description: desc.slice(0, 6000),\n    ruleScore: titleHits.length * 3 + bodyHits.length,\n    ruleSkills: hits,\n    outOfScopeMentions: findOut(body),\n  } });\n}\nout.sort((a, b) => b.json.ruleScore - a.json.ruleScore);\nreturn out.slice(0, MAX_AI_JOBS);\n"
+      }
+    },
+    {
+      "id": "792ed95a-9ffe-4418-900b-4612ed49ede4",
+      "name": "Run Summary",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2700,
+        520
+      ],
+      "parameters": {
+        "jsCode": "// Counts for the Watcher Runs log, so you can see how many jobs each step handled.\nconst safe = (name) => { try { return $(name).all().length; } catch (e) { return 0; } };\nconst runs = $('Run Batches').all().map((i) => i.json);\nreturn [{ json: {\n  run_at: new Date().toISOString(),\n  postings_scanned: runs.filter((j) => j._summary).reduce((a, b) => a + (Number(b.scanned) || 0), 0),\n  passed_prefilter: runs.filter((j) => j.jobId && !j._summary).length,\n  greenhouse_described: safe('Attach Description'),\n  sent_to_skill_check: $input.all().length,\n} }];"
+      },
+      "executeOnce": false
+    },
+    {
+      "id": "296f73b3-ab16-411d-89ba-3673fa6ec73f",
+      "name": "Log Run",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        2950,
+        520
+      ],
+      "parameters": {
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "matchingColumns": [],
+          "schema": [
+            {
+              "canBeUsedToMatch": true,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "run_at",
+              "id": "run_at",
+              "removed": false,
+              "required": false,
+              "type": "dateTime"
+            },
+            {
+              "canBeUsedToMatch": true,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "postings_scanned",
+              "id": "postings_scanned",
+              "removed": false,
+              "required": false,
+              "type": "number"
+            },
+            {
+              "canBeUsedToMatch": true,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "passed_prefilter",
+              "id": "passed_prefilter",
+              "removed": false,
+              "required": false,
+              "type": "number"
+            },
+            {
+              "canBeUsedToMatch": true,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "greenhouse_described",
+              "id": "greenhouse_described",
+              "removed": false,
+              "required": false,
+              "type": "number"
+            },
+            {
+              "canBeUsedToMatch": true,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "sent_to_skill_check",
+              "id": "sent_to_skill_check",
+              "removed": false,
+              "required": false,
+              "type": "number"
+            }
+          ],
+          "value": {}
+        },
+        "dataTableId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "YOUR_DATA_TABLE_ID"
+        },
+        "operation": "insert",
+        "options": {},
+        "resource": "row"
+      }
+    },
+    {
+      "id": "30a441cc-0faa-4b2d-a498-0087b56063d0",
+      "name": "Read Watchlist",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        1100,
+        -300
+      ],
+      "parameters": {
+        "dataTableId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "YOUR_DATA_TABLE_ID"
+        },
+        "operation": "get",
+        "resource": "row",
+        "returnAll": true
+      },
+      "executeOnce": true
+    },
+    {
+      "id": "fb3d93dd-0f6c-40f4-9de8-9729396ec185",
+      "name": "Format Companies",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1350,
+        -300
+      ],
+      "parameters": {
+        "jsCode": "// One row per watched company for the Companies tab in your Job tracker.\nconst page = (ats, slug) => ats === 'greenhouse' ? `https://job-boards.greenhouse.io/${slug}`\n  : ats === 'lever' ? `https://jobs.lever.co/${slug}`\n  : ats === 'ashby' ? `https://jobs.ashbyhq.com/${slug}` : '';\nconst sys = { greenhouse: 'Greenhouse', lever: 'Lever', ashby: 'Ashby', workable: 'Workable' };\nreturn $input.all().map(({ json: c }) => ({ json: {\n  'ID': c.id,\n  'Company': c.company || '',\n  'Job System': sys[c.ats] || c.ats || '',\n  'Slug': c.slug || '',\n  'Active': c.active ? 'Yes' : 'No',\n  'Status': c.last_status || 'Not checked yet',\n  'Open Jobs': c.last_job_count ?? '',\n  'Last Checked': c.last_checked ? String(c.last_checked).slice(0, 16).replace('T', ' ') + ' UTC' : '',\n  'Job Page': page(c.ats, c.slug),\n  'Notes': c.notes || '',\n} }));"
+      }
+    },
+    {
+      "id": "281130f7-2bf7-4edc-b9af-4c1ba170a2a1",
+      "name": "Sync Companies Tab",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        1600,
+        -300
+      ],
+      "parameters": {
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "matchingColumns": [
+            "ID"
+          ],
+          "schema": [
+            {
+              "canBeUsedToMatch": true,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "ID",
+              "id": "ID",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "canBeUsedToMatch": true,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "Company",
+              "id": "Company",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "canBeUsedToMatch": true,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "Job System",
+              "id": "Job System",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "canBeUsedToMatch": true,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "Slug",
+              "id": "Slug",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "canBeUsedToMatch": true,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "Active",
+              "id": "Active",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "canBeUsedToMatch": true,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "Status",
+              "id": "Status",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "canBeUsedToMatch": true,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "Open Jobs",
+              "id": "Open Jobs",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "canBeUsedToMatch": true,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "Last Checked",
+              "id": "Last Checked",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "canBeUsedToMatch": true,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "Job Page",
+              "id": "Job Page",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "canBeUsedToMatch": true,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "Notes",
+              "id": "Notes",
+              "required": false,
+              "type": "string"
+            }
+          ],
+          "value": {}
+        },
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "YOUR_GOOGLE_SHEET_ID"
+        },
+        "operation": "appendOrUpdate",
+        "options": {
+          "handlingExtraData": "ignoreIt"
+        },
+        "sheetName": {
+          "__rl": true,
+          "cachedResultName": "Companies",
+          "mode": "list",
+          "value": 552093740
+        }
+      },
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "",
+          "name": "YOUR googleSheetsOAuth2Api credential"
+        }
+      }
+    },
+    {
+      "id": "abf0fed2-e423-411c-9fa7-0d2b32c6c678",
+      "name": "Make Batches",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        448,
+        96
+      ],
+      "parameters": {
+        "jsCode": "// Split the watchlist into batches so each batch runs (and frees its memory) on its own.\nconst BATCH = 20;   // companies per batch\nconst all = $input.all().map((i) => i.json);\nconst out = [];\nfor (let i = 0; i < all.length; i += BATCH) out.push({ json: { batch: out.length + 1, companies: all.slice(i, i + BATCH) } });\nreturn out;"
+      }
+    },
+    {
+      "id": "481beaf6-339d-41c1-8478-be15892e2099",
+      "name": "Run Batches",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        672,
+        96
+      ],
+      "parameters": {
+        "mode": "each",
+        "options": {
+          "waitForSubWorkflow": true
+        },
+        "source": "database",
+        "workflowId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "YOUR_BATCH_WORKFLOW_ID"
+        }
+      }
+    },
+    {
+      "id": "10799b23-e75a-42be-b0c8-fd503f3504b4",
+      "name": "Collect Batches",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        896,
+        192
+      ],
+      "parameters": {
+        "jsCode": "// Jobs that passed the first filter in every batch (drop the per-batch count rows).\nreturn $input.all().filter((i) => i.json && i.json.jobId && !i.json._summary).map((i) => ({ json: i.json }));"
+      }
+    }
+  ],
+  "connections": {
+    "Daily 7:30 AM": {
+      "main": [
+        [
+          {
+            "node": "Get Companies",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI Fit Check": {
+      "main": [
+        [
+          {
+            "node": "Apply AI Verdict",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Apply AI Verdict": {
+      "main": [
+        [
+          {
+            "node": "Add New Jobs",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Needs Description?": {
+      "main": [
+        [
+          {
+            "node": "Get Description",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Combine Jobs",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "Get Description": {
+      "main": [
+        [
+          {
+            "node": "Attach Description",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Attach Description": {
+      "main": [
+        [
+          {
+            "node": "Combine Jobs",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Combine Jobs": {
+      "main": [
+        [
+          {
+            "node": "Skill Filter",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Run Summary",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Skill Filter": {
+      "main": [
+        [
+          {
+            "node": "AI Fit Check",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Run Summary": {
+      "main": [
+        [
+          {
+            "node": "Log Run",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Watchlist": {
+      "main": [
+        [
+          {
+            "node": "Format Companies",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format Companies": {
+      "main": [
+        [
+          {
+            "node": "Sync Companies Tab",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Companies": {
+      "main": [
+        [
+          {
+            "node": "Make Batches",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Make Batches": {
+      "main": [
+        [
+          {
+            "node": "Run Batches",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Run Batches": {
+      "main": [
+        [
+          {
+            "node": "Collect Batches",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Read Watchlist",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Collect Batches": {
+      "main": [
+        [
+          {
+            "node": "Needs Description?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {}
+}

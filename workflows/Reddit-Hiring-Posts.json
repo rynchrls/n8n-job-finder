@@ -1,0 +1,290 @@
+{
+  "name": "Reddit Hiring Posts",
+  "description": "Daily: finds Reddit hiring posts (r/forhire, r/remotejs, r/jobbit, r/reactnative) from the past week via web search, AI-checks stack, location and red flags, and adds matches to the Reddit tab.",
+  "nodes": [
+    {
+      "id": "772f43b7-bd1d-47b1-8197-f404ea95dbb9",
+      "name": "Daily 7:50 AM",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "50 7 * * *"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "74fb1f1a-2ee8-403b-91ca-0d89c5a91bee",
+      "name": "Search Queries",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        224,
+        0
+      ],
+      "parameters": {
+        "jsCode": "// Searches Reddit hiring posts from the past week through web search (Reddit blocks direct requests from n8n Cloud).\n// Each search uses free search credits, so keep the list short.\nconst queries = [\n  'site:reddit.com/r/forhire \"[Hiring]\" react',\n  'site:reddit.com/r/forhire \"[Hiring]\" \"full stack\"',\n  'site:reddit.com/r/forhire \"[Hiring]\" node OR \"react native\" OR python',\n  'site:reddit.com/r/remotejs hiring',\n  'site:reddit.com/r/jobbit hiring developer remote',\n  'site:reddit.com/r/reactnative hiring',\n];\nreturn queries.map((q) => ({ json: { q } }));\n"
+      }
+    },
+    {
+      "id": "1d50901b-126c-4709-bfda-7c0e4a27afab",
+      "name": "Search Reddit",
+      "type": "@mendable/n8n-nodes-firecrawl.firecrawl",
+      "typeVersion": 1,
+      "position": [
+        448,
+        0
+      ],
+      "parameters": {
+        "resource": "MapSearch",
+        "operation": "search",
+        "query": "={{ $json.q }}",
+        "limit": 20,
+        "tbs": "qdr:w",
+        "requestOptions": {
+          "batching": {
+            "batch": {
+              "batchSize": 1,
+              "batchInterval": 1500
+            }
+          }
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "3aa37ee1-5ca0-4e58-ae08-01c332fb36a8",
+      "name": "Read Tab",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        672,
+        0
+      ],
+      "parameters": {
+        "operation": "read",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "YOUR_GOOGLE_SHEET_ID"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "list",
+          "value": 1731204400,
+          "cachedResultName": "Reddit"
+        },
+        "options": {}
+      },
+      "executeOnce": true,
+      "alwaysOutputData": true,
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "",
+          "name": "YOUR googleSheetsOAuth2Api credential"
+        }
+      }
+    },
+    {
+      "id": "42ad8245-2888-46f4-b89b-2886d1abc422",
+      "name": "Collect Posts",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        896,
+        0
+      ],
+      "parameters": {
+        "jsCode": "// Turn search results into Reddit hiring posts, skipping people offering their services and posts already in the tab.\nconst MAX_AI_JOBS = 30;\nconst FOR_HIRE = /\\[\\s*for\\s*hire\\s*\\]|\\bfor hire\\b|looking for (work|a job|clients|projects)|available for|hire me|my services|\\boffering\\b/i;\nconst HIRING = /\\[\\s*hiring\\s*\\]|\\bhiring\\b|looking for (a |an )?(\\w+ )?(dev|developer|engineer|programmer)|we('re| are) looking|need (a |an )?(\\w+ )?(dev|developer|engineer)|job/i;\nconst ROLE = /\\b(dev|developer|engineer|programmer|full[ -]?stack|frontend|front[- ]end|backend|back[- ]end|react|next\\.?js|node|mobile|app|web|software|python|fastapi|typescript|javascript)\\b/i;\nconst OUT = /\\b(java(?!script)|golang|ruby|rails|php|laravel|\\.net|c#|angular|vue|flutter|swift|kotlin|unity|unreal|wordpress|shopify|webflow|bubble|video edit\\w*|designer|writer|seo|virtual assistant|onlyfans)\\b/i;\n\nconst seen = new Set($input.all().map((r) => String(r.json['Job ID'] || '')).filter(Boolean));\n\nconst found = [];\nconst walk = (v) => {\n  if (!v) return;\n  if (Array.isArray(v)) { v.forEach(walk); return; }\n  if (typeof v === 'object') {\n    if (typeof v.url === 'string') found.push({ url: v.url, title: v.title || v.metadata?.title || '', description: v.description || v.snippet || v.metadata?.description || '' });\n    for (const k of Object.keys(v)) if (v[k] && typeof v[k] === 'object') walk(v[k]);\n  }\n};\n$('Search Reddit').all().forEach((s) => walk(s.json));\n\nconst out = [];\nfor (const f of found) {\n  const m = String(f.url).match(/reddit\\.com\\/r\\/([A-Za-z0-9_]+)\\/comments\\/([a-z0-9]+)/i);\n  if (!m) continue;\n  const jobId = `reddit:${m[2].toLowerCase()}`;\n  if (seen.has(jobId)) continue;\n  const title = String(f.title).replace(/\\s*[:|-]\\s*r\\/\\w+\\s*$/i, '').replace(/\\s*-\\s*Reddit\\s*$/i, '').trim();\n  const text = `${title} ${f.description}`;\n  if (FOR_HIRE.test(title)) continue;\n  if (!HIRING.test(text) || !ROLE.test(text)) continue;\n  if (OUT.test(title)) continue;\n  seen.add(jobId);\n  out.push({ json: {\n    jobId, source: `Reddit r/${m[1]}`, subreddit: m[1], title, company: '',\n    description: `${title}\\n\\n${f.description}`.slice(0, 3000),\n    url: `https://www.reddit.com/r/${m[1]}/comments/${m[2]}/`,\n    posted: '', ruleScore: 0, ruleSkills: [],\n  } });\n}\nreturn out.slice(0, MAX_AI_JOBS);\n"
+      }
+    },
+    {
+      "id": "7670eacb-734a-4b53-b6f9-04a6c4f1d26a",
+      "name": "AI Fit Check",
+      "type": "@n8n/n8n-nodes-langchain.openAi",
+      "typeVersion": 2.3,
+      "position": [
+        1120,
+        0
+      ],
+      "parameters": {
+        "resource": "text",
+        "operation": "response",
+        "modelId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "gpt-4o-mini"
+        },
+        "responses": {
+          "values": [
+            {
+              "content": "=Reddit post in r/{{ $json.subreddit }}:\n\n{{ $json.description }}",
+              "role": "user",
+              "type": "text"
+            }
+          ]
+        },
+        "simplify": true,
+        "options": {
+          "instructions": "You screen hiring posts from Reddit (r/forhire, r/remotejs, r/jobbit, r/reactnative) for one candidate. You only see the post title and a short search snippet.\n\nCandidate: Ryan, Full Stack Web & Mobile Developer, about 3 years of professional experience, lives in the Philippines (UTC+8), wants remote work.\nSkills: TypeScript, JavaScript, Python, React, Next.js, Node.js, Express.js, FastAPI, SvelteKit, React Native (Expo), MongoDB, Supabase, PostgreSQL, Prisma, Redis, GraphQL, AWS, Docker, CI/CD, Stripe, building AI-powered apps.\n\nRules:\n1. Only real hiring posts count. If the poster is offering their own services ([For Hire]), decision is \"drop\".\n2. Decide the MAIN stack. If it is outside his skills (Go, Java, Ruby on Rails, PHP/Laravel, .NET, Angular, Vue, Flutter, native Swift/Kotlin, WordPress/Shopify/no-code), decision is \"drop\".\n3. LOCATION: drop if onsite/hybrid, or remote limited to countries or regions that exclude the Philippines (US only, EU only, etc.). Remote with no restriction is fine.\n4. Drop obvious low-quality or risky posts: unpaid, equity-only, \"rev share\", tiny one-off gigs under about $100, crypto payment, or anything asking the candidate to pay. Contact by WhatsApp, Telegram, DM or email is common on Reddit and is NOT a reason to drop; mention it in red_flags. Put any such milder concern in red_flags (else empty string).\n5. fit_score 0-100 for how well his skills cover the stack. If the stack fits but details are thin, use 60-75.\n6. decision is \"keep\" only if it is a real paid role or contract in his stack, the location works, and fit_score is 60 or more.\n7. Fill role_title (a clean job title), company (if named, else empty), location (as stated, else empty), salary (as stated, else empty).\n8. Do not judge seniority or salary level.\n9. reason: one short sentence.",
+          "maxTokens": 400,
+          "temperature": 0,
+          "textFormat": {
+            "textOptions": {
+              "name": "reddit_fit",
+              "schema": "{\"type\": \"object\", \"additionalProperties\": false, \"required\": [\"fit_score\", \"decision\", \"role_title\", \"company\", \"location\", \"salary\", \"main_stack\", \"matched_skills\", \"required_missing\", \"red_flags\", \"reason\"], \"properties\": {\"fit_score\": {\"type\": \"integer\"}, \"decision\": {\"type\": \"string\", \"enum\": [\"keep\", \"drop\"]}, \"role_title\": {\"type\": \"string\"}, \"company\": {\"type\": \"string\"}, \"location\": {\"type\": \"string\"}, \"salary\": {\"type\": \"string\"}, \"main_stack\": {\"type\": \"string\"}, \"matched_skills\": {\"type\": \"array\", \"items\": {\"type\": \"string\"}}, \"required_missing\": {\"type\": \"array\", \"items\": {\"type\": \"string\"}}, \"red_flags\": {\"type\": \"string\"}, \"reason\": {\"type\": \"string\"}}}",
+              "strict": true,
+              "type": "json_schema"
+            }
+          }
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 2000,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "bc7eac61-85f5-4291-a03b-3961608e95f6",
+      "name": "Apply AI Verdict",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1472,
+        0
+      ],
+      "parameters": {
+        "jsCode": "// ===== Keep only Reddit posts the AI says fit your resume =====\nconst MIN_FIT = 60;\nconst parse = (o) => {\n  const tryJson = (v) => {\n    if (v && typeof v === 'object' && 'fit_score' in v) return v;\n    if (typeof v !== 'string') return null;\n    try { return JSON.parse(v.replace(/^```(json)?\\s*|\\s*```$/g, '')); } catch { return null; }\n  };\n  for (const part of (o.output || [])) for (const c of (part.content || [])) { const r = tryJson(c.text); if (r) return r; }\n  return tryJson(o.text) || tryJson(o.message?.content) || tryJson(o) || null;\n};\nconst posts = $('Collect Posts').all();\nconst today = new Date().toISOString().slice(0, 10);\nconst out = [];\n$input.all().forEach((item, i) => {\n  const p = posts[i]?.json;\n  if (!p) return;\n  const ai = parse(item.json || {});\n  if (!ai) return;   // Reddit snippets are thin; skip rather than flood the sheet when the AI call fails\n  if (ai.decision !== 'keep' || Number(ai.fit_score) < MIN_FIT) return;\n  const bits = ['Reddit post (short snippet), open it to confirm'];\n  if (ai.main_stack) bits.push(`Main stack: ${ai.main_stack}`);\n  if ((ai.required_missing || []).length) bits.push(`Missing (required): ${ai.required_missing.join(', ')}`);\n  if (ai.red_flags) bits.push(`Watch out: ${ai.red_flags}`);\n  if (ai.reason) bits.push(ai.reason);\n  out.push({ json: {\n    'Date Found': today,\n    'Source': p.source,\n    'Title': (ai.role_title || p.title).slice(0, 150),\n    'Company': ai.company || `Reddit poster (r/${p.subreddit})`,\n    'Location': ai.location || 'Not stated',\n    'Salary': ai.salary || '',\n    'Tags': '',\n    'Posted': p.posted ? String(p.posted).slice(0, 10) : '',\n    'Match Score': Number(ai.fit_score),\n    'Matched On': (ai.matched_skills || []).join(', '),\n    'URL': p.url,\n    'Job ID': p.jobId,\n    'Status': 'New',\n    'Notes': bits.join(' | ').slice(0, 500),\n  } });\n});\nout.sort((a, b) => b.json['Match Score'] - a.json['Match Score']);\nreturn out;\n"
+      }
+    },
+    {
+      "id": "45a60344-a168-4d01-9dc0-6532897cf4be",
+      "name": "Add New Jobs",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        1696,
+        0
+      ],
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "YOUR_GOOGLE_SHEET_ID"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "list",
+          "value": 1731204400,
+          "cachedResultName": "Reddit"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {},
+          "matchingColumns": [],
+          "schema": []
+        },
+        "options": {}
+      },
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "",
+          "name": "YOUR googleSheetsOAuth2Api credential"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Daily 7:50 AM": {
+      "main": [
+        [
+          {
+            "node": "Search Queries",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Search Queries": {
+      "main": [
+        [
+          {
+            "node": "Search Reddit",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Search Reddit": {
+      "main": [
+        [
+          {
+            "node": "Read Tab",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Tab": {
+      "main": [
+        [
+          {
+            "node": "Collect Posts",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Collect Posts": {
+      "main": [
+        [
+          {
+            "node": "AI Fit Check",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI Fit Check": {
+      "main": [
+        [
+          {
+            "node": "Apply AI Verdict",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Apply AI Verdict": {
+      "main": [
+        [
+          {
+            "node": "Add New Jobs",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {}
+}

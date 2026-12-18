@@ -1,0 +1,321 @@
+{
+  "name": "Hacker News Who Is Hiring",
+  "description": "Daily: reads the latest 'Ask HN: Who is hiring?' thread via the HN Algolia API, keeps recent remote posts in Ryan's stack that are open to the Philippines, runs an AI fit check against his resume, and adds matches to the 'Hacker News' tab.",
+  "nodes": [
+    {
+      "id": "428c41bc-1d64-4ccd-b300-4a86f44fa624",
+      "name": "Daily 7:45 AM",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "45 7 * * *"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "97d2a944-8ff2-4afd-a43a-94dd53c08734",
+      "name": "Find Thread",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        224,
+        0
+      ],
+      "parameters": {
+        "url": "https://hn.algolia.com/api/v1/search_by_date?tags=story,author_whoishiring&hitsPerPage=10",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "User-Agent",
+              "value": "Mozilla/5.0 (personal job tracker; n8n)"
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "b5e9cb74-df1f-4a2f-8e32-42084ba70cd6",
+      "name": "Pick Latest Thread",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        448,
+        0
+      ],
+      "parameters": {
+        "jsCode": "// Pick the newest \"Ask HN: Who is hiring?\" thread (posted by the whoishiring account on the 1st weekday of each month).\nconst hits = ($input.first().json.hits || [])\n  .filter((h) => /who is hiring/i.test(h.title || ''))\n  .sort((a, b) => (b.created_at_i || 0) - (a.created_at_i || 0));\nif (!hits.length) return [];\nconst t = hits[0];\nreturn [{ json: { threadId: t.objectID, threadTitle: t.title, threadDate: t.created_at } }];\n"
+      }
+    },
+    {
+      "id": "159dc038-f3be-4114-b7e4-9af6e0d537fa",
+      "name": "Get Thread",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        672,
+        0
+      ],
+      "parameters": {
+        "url": "=https://hn.algolia.com/api/v1/items/{{ $json.threadId }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "User-Agent",
+              "value": "Mozilla/5.0 (personal job tracker; n8n)"
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "5c71b1dc-25a0-4e36-8d78-3fb391472def",
+      "name": "Read Tracker",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        896,
+        0
+      ],
+      "parameters": {
+        "operation": "read",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "YOUR_GOOGLE_SHEET_ID"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "list",
+          "value": 1462824517,
+          "cachedResultName": "Hacker News"
+        },
+        "options": {}
+      },
+      "executeOnce": true,
+      "alwaysOutputData": true,
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "",
+          "name": "YOUR googleSheetsOAuth2Api credential"
+        }
+      }
+    },
+    {
+      "id": "bfff3743-eb9e-409e-9ec6-83511318bfc1",
+      "name": "HN Filter",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1120,
+        0
+      ],
+      "parameters": {
+        "jsCode": "// ===== Rules for Hacker News job posts (one top-level comment = one company's post) =====\nconst MAX_AGE_DAYS = 10;      // only posts added in the last 10 days (the thread runs all month)\nconst MIN_SKILL_HITS = 2;     // at least this many of your skills must appear in the post\nconst MAX_AI_JOBS = 40;       // cap on AI checks per run\n\nconst MY_SKILLS = {\n  'TypeScript': ['typescript'], 'JavaScript': ['javascript'], 'Python': ['python'],\n  'React': ['react', 'reactjs', 'react.js'], 'Next.js': ['next.js', 'nextjs'],\n  'Node.js': ['node', 'node.js', 'nodejs'], 'Express': ['express.js', 'expressjs'],\n  'FastAPI': ['fastapi'], 'SvelteKit': ['sveltekit', 'svelte'],\n  'React Native': ['react native', 'react-native'], 'Expo': ['expo'],\n  'MongoDB': ['mongodb', 'mongo'], 'Supabase': ['supabase'],\n  'PostgreSQL': ['postgres', 'postgresql'], 'Prisma': ['prisma'],\n  'Redis': ['redis'], 'GraphQL': ['graphql'], 'AWS': ['aws'],\n  'Docker': ['docker'], 'Stripe': ['stripe'], 'Full stack': ['full stack', 'full-stack', 'fullstack'],\n};\n// Phrases that mean you can't apply from the Philippines\nconst BLOCKED = /\\b(us[- ]only|usa only|u\\.s\\. only|us citizens?|us residents?|must (be|reside|live) in the (us|united states|uk|eu)|remote \\((us|usa|us\\/canada|canada|uk|eu|europe|emea|north america|americas|latam)[^)]*\\)|remote[:,]? (us|usa|canada|uk|eu|europe|emea|north america)\\b|onsite only|on-site only|no remote|eu only|uk only|europe only|canada only|north america only|work authorization in the (us|uk|eu)|green card)/i;\n// Phrases that mean worldwide / Asia is fine\nconst OPEN = /\\b(remote[: ,(-]*(worldwide|global|anywhere)|worldwide|globally|anywhere in the world|fully remote|100% remote|remote first|remote-first|apac|asia|philippines|any time ?zone|timezone[- ]flexible|async)\\b/i;\nconst NOT_ROLE_ONLY = /\\b(designer|recruiter|sales|marketing|account executive|data scientist|ml engineer|devops|sre)\\b/i;\n// =========================================================\n\nconst esc = (s) => s.replace(/[.*+?^${}()|[\\]\\\\]/g, '\\\\$&');\nconst SKILL_RE = Object.entries(MY_SKILLS).map(([label, words]) => [label, new RegExp(`(^|[^a-z0-9])(${words.map(esc).join('|')})(?![a-z0-9])`, 'i')]);\nconst decode = (s) => String(s || '')\n  .replace(/<p>/gi, '\\n').replace(/<[^>]+>/g, ' ')\n  .replace(/&#x2F;/g, '/').replace(/&#x27;/g, \"'\").replace(/&quot;/g, '\"').replace(/&gt;/g, '>').replace(/&lt;/g, '<').replace(/&amp;/g, '&')\n  .replace(/[ \\t]+/g, ' ').trim();\n\n// Already in the Hacker News tab\nconst seen = new Set($input.all().map((r) => String(r.json['Job ID'] || '')).filter(Boolean));\n\nconst thread = $('Pick Latest Thread').first().json;\nconst comments = ($('Get Thread').first().json.children || []);\nconst now = Date.now();\nconst out = [];\nfor (const c of comments) {\n  if (!c || !c.text || !c.id) continue;\n  const jobId = `hn:${c.id}`;\n  if (seen.has(jobId)) continue;\n  const t = new Date(c.created_at).getTime();\n  if (!Number.isNaN(t) && now - t > MAX_AGE_DAYS * 86400000) continue;\n\n  const text = decode(c.text);\n  const firstLine = text.split('\\n')[0].trim().slice(0, 200);\n  // Real job posts follow the HN format \"Company | Role | Location | ...\"; skip replies and job seekers\n  if (!firstLine.includes('|') || /^\\s*(seeking work|seeking|hi\\b|hello\\b|@)/i.test(firstLine)) continue;\n  if (!/remote/i.test(text)) continue;                 // must offer remote\n  if (BLOCKED.test(text) && !OPEN.test(firstLine)) continue;   // location-locked\n  const hits = SKILL_RE.filter(([, re]) => re.test(text)).map(([l]) => l);\n  if (hits.length < MIN_SKILL_HITS) continue;\n  if (NOT_ROLE_ONLY.test(firstLine) && !/engineer|developer/i.test(firstLine)) continue;\n\n  const parts = firstLine.split('|').map((s) => s.trim()).filter(Boolean);\n  const link = (text.match(/https?:\\/\\/[^\\s)]+/) || [])[0] || '';\n  out.push({ json: {\n    jobId, source: 'Hacker News', company: parts[0] || firstLine.slice(0, 60),\n    title: (parts[1] || firstLine).slice(0, 150),\n    location: parts.filter((p) => /remote|onsite|on-site|hybrid|worldwide|anywhere|global/i.test(p)).join(' | ').slice(0, 150),\n    salary: (parts.find((p) => /\\$|€|£|\\bk\\b|\\d{2,3}k/i.test(p)) || '').slice(0, 80),\n    tags: hits.join(', '), description: text.slice(0, 6000),\n    posted: new Date(c.created_at).toISOString(),\n    url: `https://news.ycombinator.com/item?id=${c.id}`, applyLink: link,\n    ruleScore: hits.length, ruleSkills: hits, outOfScopeMentions: [],\n    thread: thread.threadTitle,\n  } });\n}\nout.sort((a, b) => b.json.ruleScore - a.json.ruleScore);\nreturn out.slice(0, MAX_AI_JOBS);\n"
+      }
+    },
+    {
+      "id": "586e51ea-a904-4ce4-b180-de8068479ad0",
+      "name": "AI Fit Check",
+      "type": "@n8n/n8n-nodes-langchain.openAi",
+      "typeVersion": 2.3,
+      "position": [
+        1344,
+        0
+      ],
+      "parameters": {
+        "resource": "text",
+        "operation": "response",
+        "modelId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "gpt-4o-mini"
+        },
+        "responses": {
+          "values": [
+            {
+              "content": "=Hacker News job post by {{ $json.company }}:\n\n{{ $json.description }}",
+              "role": "user",
+              "type": "text"
+            }
+          ]
+        },
+        "simplify": true,
+        "options": {
+          "instructions": "You screen job posts from Hacker News \"Who is hiring?\" for one candidate and decide if he fits the job's tech stack AND can be hired from where he lives.\n\nCandidate: Ryan, Full Stack Web & Mobile Developer, about 3 years of professional experience, lives in the Philippines (UTC+8), works remotely for international companies.\nSkills from his resume: TypeScript, JavaScript, Python, HTML, CSS, React, Next.js, Node.js, Express.js, FastAPI, SvelteKit, React Native (Expo), MongoDB, Supabase, PostgreSQL, Prisma, SQLAlchemy, Redis, GraphQL, WordPress, AWS (EC2, S3), Serverless, Docker, CI/CD with GitHub Actions, Stripe, Vercel, App Store and Google Play releases, building AI-powered apps.\n\nOne post can list several roles. Judge the best-fitting role in the post for him and name it in main_stack.\n\nRules:\n1. Identify the MAIN stack of that role: the primary language(s) and framework(s) used every day.\n2. If the main stack is outside his skills (Go, Java, Ruby on Rails, PHP/Laravel, .NET, Angular, Vue, Flutter, native Swift/Kotlin, Rust, C++, Elixir), decision is \"drop\".\n3. Out-of-scope tech listed only as a plus or nice to have does NOT cause a drop. Put it in nice_to_have_missing.\n4. Put clearly required tech he lacks in required_missing. One minor required tool is fine; a required core language or framework he lacks is not.\n5. LOCATION: if remote is limited to specific countries or regions that exclude the Philippines/APAC (US only, US/Canada, EU/EMEA only, UK only, LATAM only, North America time zones with residency), or the role is onsite or hybrid only, decision is \"drop\" and say why. Worldwide, anywhere, APAC/Asia, or flexible time zones are fine.\n6. fit_score 0-100 for how well his resume covers the REQUIRED stack. 80+ strong, 60-79 good with small gaps, below 60 poor.\n7. decision is \"keep\" only if the main stack is his, the location works, and fit_score is 60 or more.\n8. Do not judge seniority or salary.\n9. reason: one short sentence a busy reader can scan.",
+          "maxTokens": 400,
+          "temperature": 0,
+          "textFormat": {
+            "textOptions": {
+              "name": "job_fit",
+              "schema": "{\"type\":\"object\",\"additionalProperties\":false,\"required\":[\"fit_score\",\"decision\",\"main_stack\",\"matched_skills\",\"required_missing\",\"nice_to_have_missing\",\"reason\"],\"properties\":{\"fit_score\":{\"type\":\"integer\"},\"decision\":{\"type\":\"string\",\"enum\":[\"keep\",\"drop\"]},\"main_stack\":{\"type\":\"string\"},\"matched_skills\":{\"type\":\"array\",\"items\":{\"type\":\"string\"}},\"required_missing\":{\"type\":\"array\",\"items\":{\"type\":\"string\"}},\"nice_to_have_missing\":{\"type\":\"array\",\"items\":{\"type\":\"string\"}},\"reason\":{\"type\":\"string\"}}}",
+              "strict": true,
+              "type": "json_schema"
+            }
+          }
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 2000,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "b1f37d37-3b32-4d19-9c67-222e9fb03cdd",
+      "name": "Apply AI Verdict",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1696,
+        0
+      ],
+      "parameters": {
+        "jsCode": "// ===== Step 3: keep only jobs the AI says fit your resume =====\nconst MIN_FIT = 60;   // AI fit score (0-100) needed to land in the sheet\n\nconst parse = (o) => {\n  // The OpenAI node returns output[].content[].text; the text can be a JSON string or an object.\n  const tryJson = (v) => {\n    if (v && typeof v === 'object' && 'fit_score' in v) return v;\n    if (typeof v !== 'string') return null;\n    try { return JSON.parse(v.replace(/^```(json)?\\s*|\\s*```$/g, '')); } catch { return null; }\n  };\n  for (const part of (o.output || [])) for (const c of (part.content || [])) {\n    const r = tryJson(c.text); if (r) return r;\n  }\n  return tryJson(o.text) || tryJson(o.message?.content) || tryJson(o) || null;\n};\n\nconst jobs = $('HN Filter').all();\nconst today = new Date().toISOString().slice(0, 10);\nconst out = [];\n\n$input.all().forEach((item, i) => {\n  const j = jobs[i]?.json;\n  if (!j) return;\n  const ai = parse(item.json || {});\n  let score, matched, notes;\n  if (ai) {\n    if (ai.decision !== 'keep' || Number(ai.fit_score) < MIN_FIT) return;\n    score = Number(ai.fit_score);\n    matched = (ai.matched_skills || []).join(', ');\n    const bits = [];\n    if (ai.main_stack) bits.push(`Main stack: ${ai.main_stack}`);\n    if ((ai.required_missing || []).length) bits.push(`Missing (required): ${ai.required_missing.join(', ')}`);\n    if ((ai.nice_to_have_missing || []).length) bits.push(`Nice to have: ${ai.nice_to_have_missing.join(', ')}`);\n    if (ai.reason) bits.push(ai.reason);\n    if (j.applyLink) bits.push(`Apply: ${j.applyLink}`);\n    notes = bits.join(' | ');\n  } else {\n    // AI call failed: keep the job, flagged, so nothing good is silently lost\n    score = j.ruleScore;\n    matched = (j.ruleSkills || []).join(', ');\n    notes = 'AI check failed: review manually' + (j.applyLink ? ` | Apply: ${j.applyLink}` : '');\n  }\n  out.push({\n    json: {\n      'Date Found': today,\n      'Source': j.source,\n      'Title': j.title,\n      'Company': j.company,\n      'Location': j.location || 'Not stated',\n      'Salary': j.salary || '',\n      'Tags': String(j.tags || '').slice(0, 200),\n      'Posted': j.posted ? String(j.posted).slice(0, 10) : '',\n      'Match Score': score,\n      'Matched On': matched,\n      'URL': j.url,\n      'Job ID': j.jobId,\n      'Status': 'New',\n      'Notes': notes.slice(0, 500),\n    },\n  });\n});\n\nout.sort((a, b) => b.json['Match Score'] - a.json['Match Score']);\nreturn out;\n"
+      }
+    },
+    {
+      "id": "0a74dc6b-88a6-4b82-97d4-aeed329109a8",
+      "name": "Add New Jobs",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        1920,
+        0
+      ],
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "YOUR_GOOGLE_SHEET_ID"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "list",
+          "value": 1462824517,
+          "cachedResultName": "Hacker News"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {},
+          "matchingColumns": [],
+          "schema": []
+        },
+        "options": {}
+      },
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "",
+          "name": "YOUR googleSheetsOAuth2Api credential"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Daily 7:45 AM": {
+      "main": [
+        [
+          {
+            "node": "Find Thread",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Find Thread": {
+      "main": [
+        [
+          {
+            "node": "Pick Latest Thread",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pick Latest Thread": {
+      "main": [
+        [
+          {
+            "node": "Get Thread",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Thread": {
+      "main": [
+        [
+          {
+            "node": "Read Tracker",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Tracker": {
+      "main": [
+        [
+          {
+            "node": "HN Filter",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HN Filter": {
+      "main": [
+        [
+          {
+            "node": "AI Fit Check",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI Fit Check": {
+      "main": [
+        [
+          {
+            "node": "Apply AI Verdict",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Apply AI Verdict": {
+      "main": [
+        [
+          {
+            "node": "Add New Jobs",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {}
+}

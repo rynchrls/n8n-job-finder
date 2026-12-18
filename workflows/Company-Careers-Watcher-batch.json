@@ -1,0 +1,330 @@
+{
+  "name": "Company Careers Watcher: batch",
+  "description": "Helper for Company Careers Watcher: fetches one batch of ~20 company job boards, updates their watchlist status, and returns only jobs that pass the first filter. Keeps memory low.",
+  "nodes": [
+    {
+      "id": "cfdbb226-b295-4ea0-8047-c94f8cd21e95",
+      "name": "From Watcher",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "inputSource": "passthrough"
+      }
+    },
+    {
+      "id": "0eca03b4-4c61-4efc-a161-ac1b4a64138c",
+      "name": "Get Companies",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        224,
+        0
+      ],
+      "parameters": {
+        "jsCode": "// One item per company in this batch.\nreturn ($input.first().json.companies || []).map((c) => ({ json: c }));"
+      }
+    },
+    {
+      "id": "d5fde44b-3d9d-44a6-8638-4e4cc896dd3a",
+      "name": "Fetch Jobs",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        448,
+        0
+      ],
+      "parameters": {
+        "url": "={{ $json.ats === 'greenhouse' ? 'https://boards-api.greenhouse.io/v1/boards/' + $json.slug + '/jobs' : $json.ats === 'lever' ? 'https://api.lever.co/v0/postings/' + $json.slug + '?mode=json' : 'https://api.ashbyhq.com/posting-api/job-board/' + $json.slug + '?includeCompensation=true' }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "User-Agent",
+              "value": "Mozilla/5.0 (personal job tracker; n8n)"
+            }
+          ]
+        },
+        "options": {
+          "batching": {
+            "batch": {
+              "batchSize": 8,
+              "batchInterval": 400
+            }
+          },
+          "response": {
+            "response": {
+              "responseFormat": "text"
+            }
+          }
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "00fd8a2e-f872-44d8-9e10-15b0079d3cf0",
+      "name": "Company Status",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        672,
+        0
+      ],
+      "parameters": {
+        "jsCode": "// One status row per company: did its job board load, and how many postings it had.\nconst companies = $('Get Companies').all();\nconst stats = companies.map((c) => ({ id: c.json.id, seen: false, ok: false, error: '', count: 0, active: c.json.active }));\nconst idxOf = (item) => {\n  const p = Array.isArray(item.pairedItem) ? item.pairedItem[0] : item.pairedItem;\n  return typeof p?.item === 'number' ? p.item : 0;\n};\nfor (const item of $input.all()) {\n  const s = stats[idxOf(item)];\n  if (!s) continue;\n  s.seen = true;\n  let j = item.json || {};\n  if (typeof j.data === 'string') {\n    try { j = JSON.parse(j.data); } catch (e) { j = { error: { message: 'Response was not JSON' } }; }\n  }\n  if (j.error) { s.error = String(j.error.message || j.error.description || j.error).slice(0, 120); continue; }\n  s.ok = true;\n  s.count += Array.isArray(j) ? j.length : (Array.isArray(j.jobs) ? j.jobs.length : 0);\n}\nconst now = new Date().toISOString();\nreturn stats.map((s) => {\n  const notFound = /404|not found/i.test(s.error);\n  return { json: {\n    id: s.id,\n    last_status: !s.seen ? 'no response' : s.ok ? 'ok' : (notFound ? 'not found (slug wrong?) - deactivated' : `error: ${s.error || 'no response'}`),\n    last_job_count: s.count,\n    last_checked: now,\n    active: notFound ? false : s.active,\n  } };\n});\n"
+      }
+    },
+    {
+      "id": "015202ef-b475-4320-b9ab-8c472cf3f738",
+      "name": "Update Watchlist",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        896,
+        0
+      ],
+      "parameters": {
+        "resource": "row",
+        "operation": "update",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "YOUR_DATA_TABLE_ID"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "id",
+              "condition": "eq",
+              "keyValue": "={{ $json.id }}"
+            }
+          ]
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "last_status": "={{ $json.last_status }}",
+            "last_job_count": "={{ $json.last_job_count }}",
+            "last_checked": "={{ $json.last_checked }}",
+            "active": "={{ $json.active }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "last_status",
+              "displayName": "last_status",
+              "type": "string",
+              "display": true,
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "last_job_count",
+              "displayName": "last_job_count",
+              "type": "number",
+              "display": true,
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "last_checked",
+              "displayName": "last_checked",
+              "type": "dateTime",
+              "display": true,
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "active",
+              "displayName": "active",
+              "type": "boolean",
+              "display": true,
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true,
+              "removed": false
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "b554472a-1df0-457b-9127-0415a1a588f3",
+      "name": "Normalize Jobs",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1120,
+        0
+      ],
+      "parameters": {
+        "jsCode": "// Turn each company's ATS response into one job item per posting.\n// Responses arrive as text (so Lever's array isn't split into separate items) and are parsed here.\n// Greenhouse & Ashby return { jobs: [...] }; Lever returns an array of postings.\nconst companies = $('Get Companies').all();\nconst decode = (s) => String(s || '')\n  .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '\"')\n  .replace(/&#39;/g, \"'\").replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&');\nconst strip = (html) => decode(html).replace(/<[^>]+>/g, ' ').replace(/\\s+/g, ' ').trim();\nconst iso = (v) => {\n  if (v === undefined || v === null || v === '') return '';\n  const d = typeof v === 'number' ? new Date(v < 1e12 ? v * 1000 : v) : new Date(v);\n  return Number.isNaN(d.getTime()) ? '' : d.toISOString();\n};\nconst idxOf = (item) => {\n  const p = Array.isArray(item.pairedItem) ? item.pairedItem[0] : item.pairedItem;\n  return typeof p?.item === 'number' ? p.item : 0;\n};\n\nconst out = [];\nfor (const item of $('Fetch Jobs').all()) {\n  const c = companies[idxOf(item)]?.json;\n  let j = item.json || {};\n  if (typeof j.data === 'string') {\n    try { j = JSON.parse(j.data); } catch (e) { j = { error: { message: 'Response was not JSON' } }; }\n  }\n  if (!c || j.error) continue;\n\n  if (c.ats === 'greenhouse') {\n    for (const g of j.jobs || []) {\n      out.push({ json: {\n        jobId: `gh:${c.slug}:${g.id}`, source: `Greenhouse · ${c.company}`,\n        title: String(g.title || '').trim(), company: c.company,\n        location: [g.location?.name, ...(g.offices || []).map((o) => o.name)].filter(Boolean).join(' | '),\n        remoteFlag: /remote/i.test(g.location?.name || ''),\n        salary: '', tags: (g.departments || []).map((d) => d.name).join(', '),\n        description: '', needsDetail: true, slug: c.slug, ghId: g.id,\n        posted: iso(g.first_published || g.updated_at), url: g.absolute_url || '',\n      } });\n    }\n  } else if (c.ats === 'ashby') {\n    for (const a of j.jobs || []) {\n      if (a.isListed === false) continue;\n      const locs = [a.location, ...(a.secondaryLocations || []).map((s) => s.location)].filter(Boolean);\n      out.push({ json: {\n        jobId: `ashby:${c.slug}:${a.id}`, source: `Ashby · ${c.company}`,\n        title: String(a.title || '').trim(), company: c.company,\n        location: locs.join(' | '),\n        remoteFlag: a.isRemote === true || /remote/i.test(a.workplaceType || ''),\n        salary: a.compensation?.compensationTierSummary || a.compensation?.scrapeableCompensationSalarySummary || '',\n        tags: [a.department, a.team, a.employmentType].filter(Boolean).join(', '),\n        description: String(a.descriptionPlain || strip(a.descriptionHtml)).slice(0, 6000), needsDetail: false,\n        posted: iso(a.publishedAt), url: a.jobUrl || a.applyUrl || '',\n      } });\n    }\n  } else if (c.ats === 'lever') {\n    const postings = Array.isArray(j) ? j : [];\n    for (const l of postings) {\n      const lists = (l.lists || []).map((x) => `${x.text}: ${strip(x.content)}`).join(' ');\n      const sr = l.salaryRange;\n      out.push({ json: {\n        jobId: `lever:${c.slug}:${l.id}`, source: `Lever · ${c.company}`,\n        title: String(l.text || '').trim(), company: c.company,\n        location: [l.categories?.location, ...(l.categories?.allLocations || [])].filter(Boolean)\n          .filter((v, i, arr) => arr.indexOf(v) === i).join(' | '),\n        remoteFlag: /remote/i.test(l.workplaceType || '') || /remote/i.test(l.categories?.location || ''),\n        salary: sr ? `${sr.currency || ''} ${Number(sr.min || 0).toLocaleString()}–${Number(sr.max || 0).toLocaleString()} ${sr.interval || ''}`.trim() : '',\n        tags: [l.categories?.team, l.categories?.department, l.categories?.commitment].filter(Boolean).join(', '),\n        description: `${l.descriptionPlain || ''} ${lists} ${l.additionalPlain || ''}`.replace(/\\s+/g, ' ').slice(0, 6000), needsDetail: false,\n        posted: iso(l.createdAt), url: l.hostedUrl || '',\n      } });\n    }\n  }\n}\nreturn out;\n"
+      },
+      "alwaysOutputData": true
+    },
+    {
+      "id": "81a8b08e-9b40-472f-87e3-9c9945e721f2",
+      "name": "Read Tracker",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        1344,
+        0
+      ],
+      "parameters": {
+        "operation": "read",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "YOUR_GOOGLE_SHEET_ID"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "id",
+          "value": "1910879003"
+        },
+        "options": {}
+      },
+      "executeOnce": true,
+      "alwaysOutputData": true,
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "",
+          "name": "YOUR googleSheetsOAuth2Api credential"
+        }
+      }
+    },
+    {
+      "id": "9e6d7187-0f77-4309-89aa-331a37449418",
+      "name": "Pre Filter",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1568,
+        0
+      ],
+      "parameters": {
+        "jsCode": "// ===== Step 1a: cheap checks on title, date and location (before loading full descriptions) =====\nconst MAX_AGE_DAYS = 7;          // only jobs posted in the last week\nconst STRICT_LOCATION = true;    // keep only jobs open to PH / APAC / worldwide\nconst MIN_SKILL_HITS = 2;        // at least this many of your skills must appear in the post\nconst MAX_AI_JOBS = 40;          // cap on AI checks per run (best rule matches go first)\n\n// Your stack, from your resume. Label -> phrases.\nconst MY_SKILLS = {\n  'TypeScript': ['typescript'], 'JavaScript': ['javascript'], 'Python': ['python'],\n  'React': ['react', 'reactjs', 'react.js'], 'Next.js': ['next.js', 'nextjs'],\n  'Node.js': ['node', 'node.js', 'nodejs'], 'Express': ['express.js', 'expressjs'],\n  'FastAPI': ['fastapi'], 'SvelteKit': ['sveltekit', 'svelte'],\n  'React Native': ['react native', 'react-native'], 'Expo': ['expo'],\n  'MongoDB': ['mongodb', 'mongo', 'mern'], 'Supabase': ['supabase'],\n  'PostgreSQL': ['postgres', 'postgresql'], 'Prisma': ['prisma'], 'SQLAlchemy': ['sqlalchemy'],\n  'Redis': ['redis'], 'GraphQL': ['graphql'], 'AWS': ['aws', 'ec2', 's3', 'lambda'],\n  'Serverless': ['serverless'], 'Docker': ['docker'], 'CI/CD': ['github actions', 'ci/cd'],\n  'Stripe': ['stripe'], 'Vercel': ['vercel'],\n};\n// Core languages/frameworks you don't have. In the TITLE they mean the main stack -> drop.\n// In the description they are only flagged, and the AI decides if they are required or a plus.\nconst OUT_OF_SCOPE = {\n  'Java': [/\\bjava\\b(?!\\s*script)/i, /\\bspring( boot)?\\b/i], 'Go': [/\\bgolang\\b/i, /\\bgo\\b(?=\\s*(\\/|,|\\)|developer|engineer|backend|services|microservices|experience))/i],\n  'Ruby/Rails': [/\\bruby\\b/i, /\\brails\\b/i], 'PHP/Laravel': [/\\bphp\\b/i, /\\blaravel\\b/i, /\\bsymfony\\b/i],\n  '.NET/C#': [/\\.net\\b/i, /\\bc#/i, /\\basp\\.net\\b/i], 'Angular': [/\\bangular\\b/i], 'Vue': [/\\bvue(\\.js|js)?\\b/i, /\\bnuxt\\b/i],\n  'Flutter': [/\\bflutter\\b/i, /\\bdart\\b/i], 'Swift (native iOS)': [/\\bswift(ui)?\\b/i], 'Kotlin (native Android)': [/\\bkotlin\\b/i],\n  'Rust': [/\\brust\\b/i], 'Scala': [/\\bscala\\b/i], 'Elixir': [/\\belixir\\b/i, /\\bphoenix\\b/i], 'C++': [/c\\+\\+/i],\n  'Django': [/\\bdjango\\b/i], 'Salesforce': [/\\bsalesforce\\b/i, /\\bapex\\b/i],\n};\nconst ROLE = /\\b(developer|engineer|programmer|dev|architect)\\b/i;\nconst NOT_ROLE = /\\b(manager|director|recruit\\w*|sales|designer|marketing|intern(ship)?|support|qa|tester|teacher|tutor|trainer|instructor|annotat\\w*|data engineer|devops|sre|machine learning|ml engineer)\\b/i;\nconst LOCATION_OK = /(worldwide|anywhere|global|philippines|\\bph\\b|asia|apac|south[- ]?east asia|\\bsea\\b|gmt\\s?\\+\\s?8|utc\\s?\\+\\s?8|^remote$)/i;\n// ========================================================\n\nconst esc = (s) => s.replace(/[.*+?^${}()|[\\]\\\\]/g, '\\\\$&');\nconst SKILL_RE = Object.entries(MY_SKILLS).map(([label, words]) => [\n  label, new RegExp(`(^|[^a-z0-9])(${words.map(esc).join('|')})(?![a-z0-9])`, 'i'),\n]);\nconst strip = (html) => String(html || '').replace(/<[^>]+>/g, ' ').replace(/&nbsp;/g, ' ').replace(/\\s+/g, ' ').trim();\nconst norm = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();\nconst findOut = (text) => Object.entries(OUT_OF_SCOPE).filter(([, res]) => res.some((re) => re.test(text))).map(([k]) => k);\n\n// Jobs already in the sheet\nconst seenIds = new Set();\nconst seenKeys = new Set();\nfor (const r of $input.all()) {\n  const row = r.json || {};\n  if (row['Job ID']) seenIds.add(String(row['Job ID']));\n  if (row['Company'] || row['Title']) seenKeys.add(`${norm(row['Company'])}|${norm(row['Title'])}`);\n}\n\nconst now = Date.now();\nconst out = [];\nfor (const item of $('Normalize Jobs').all()) {\n  const j = item.json || {};\n  if (!j.jobId || !j.title) continue;\n\n  const key = `${norm(j.company)}|${norm(j.title)}`;\n  if (seenIds.has(j.jobId) || seenKeys.has(key)) continue;\n\n  // Posted within the last week (jobs with no date are kept for the AI to judge)\n  if (j.posted) {\n    const t = new Date(j.posted).getTime();\n    if (!Number.isNaN(t) && now - t > MAX_AGE_DAYS * 86400000) continue;\n  }\n  if (!ROLE.test(j.title) || NOT_ROLE.test(j.title)) continue;\n\n  // Location: must be remote, and any region named must work from the Philippines.\n  // \"Remote, APAC\" passes; \"Remote - US\" or \"Remote, EMEA\" fails. Unclear cases go to the AI.\n  const loc = String(j.location || '').trim();\n  const REMOTE_WORDS = /\\b(fully |100% )?(remote|anywhere|worldwide|global|distributed|work from home|wfh)\\b/gi;\n  const parts = loc.split(/\\s*(?:\\||;|\\/| or )\\s*/i).filter(Boolean);\n  const isRemote = j.remoteFlag || REMOTE_WORDS.test(loc) || /remote/i.test(j.title);\n  REMOTE_WORDS.lastIndex = 0;\n  const partOk = (p) => {\n    const rest = p.replace(REMOTE_WORDS, ' ').replace(/[-–,()·:]/g, ' ').replace(/\\s+/g, ' ').trim();\n    REMOTE_WORDS.lastIndex = 0;\n    return rest === '' || LOCATION_OK.test(rest);\n  };\n  if (STRICT_LOCATION) {\n    if (!isRemote) continue;\n    if (parts.length && !parts.some(partOk)) continue;\n  }\n\n  // Countries named in the title, e.g. \"Engineer (Japan, Singapore)\" or \"Engineer - Brazil\", restrict who can apply.\n  const titlePlaces = (j.title.match(/\\(([^)]*)\\)|[-–|]\\s*([A-Za-z ,&/]+)$/) || []).slice(1).filter(Boolean).join(' ');\n  if (/\\b(us|usa|united states|canada|uk|united kingdom|europe|emea|eu|latam|americas|amer|brazil|mexico|germany|france|spain|portugal|netherlands|poland|india|japan|singapore|australia|new zealand|korea|vietnam|indonesia|argentina|colombia|chile|israel|ireland)\\b/i.test(titlePlaces)\n      && !LOCATION_OK.test(titlePlaces)) continue;\n\n  // Main stack out of scope? An out-of-scope language in the title means it is the main stack.\n  if (findOut(j.title).length) continue;\n\n  seenIds.add(j.jobId);\n  seenKeys.add(key);\n  out.push({ json: { ...j, location: loc } });\n}\nreturn out;\n"
+      },
+      "alwaysOutputData": true
+    },
+    {
+      "id": "226ec59d-0c9a-461f-bcdd-66da71a529e6",
+      "name": "Batch Result",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1792,
+        0
+      ],
+      "parameters": {
+        "jsCode": "// Send back only the jobs that passed the first filter, plus a small count, so the main run stays light.\nconst jobs = $('Pre Filter').all().filter((i) => i.json && i.json.jobId).map((i) => ({ json: i.json }));\nlet scanned = 0; try { scanned = $('Normalize Jobs').all().filter((i) => i.json && i.json.jobId).length; } catch (e) { /* none */ }\nreturn [...jobs, { json: { _summary: true, scanned, companies: $('Get Companies').all().length } }];"
+      }
+    }
+  ],
+  "connections": {
+    "From Watcher": {
+      "main": [
+        [
+          {
+            "node": "Get Companies",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Companies": {
+      "main": [
+        [
+          {
+            "node": "Fetch Jobs",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch Jobs": {
+      "main": [
+        [
+          {
+            "node": "Company Status",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Company Status": {
+      "main": [
+        [
+          {
+            "node": "Update Watchlist",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Update Watchlist": {
+      "main": [
+        [
+          {
+            "node": "Normalize Jobs",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalize Jobs": {
+      "main": [
+        [
+          {
+            "node": "Read Tracker",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Tracker": {
+      "main": [
+        [
+          {
+            "node": "Pre Filter",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pre Filter": {
+      "main": [
+        [
+          {
+            "node": "Batch Result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {}
+}

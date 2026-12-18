@@ -1,0 +1,269 @@
+{
+  "name": "Company Discovery",
+  "description": "Weekly: searches the web (Firecrawl, past week) for remote postings in Ryan's stack on Greenhouse, Lever and Ashby, extracts each company's job-board slug, and adds new ones to the Company Watchlist for the Company Careers Watcher.",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "45 6 * * 1"
+            }
+          ]
+        }
+      },
+      "id": "d09769df-b2fa-460f-bdf4-811eaf6ce92a",
+      "name": "Mondays 6:45 AM",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Searches for recent postings in your stack on the job systems the watcher can read.\n// Ashby, Lever and Greenhouse all use simple application forms with no account.\n// Edit this list to steer discovery. Each search costs free AI/search credits, so keep it short.\nconst queries = [\n  'site:jobs.ashbyhq.com \"full stack\" remote',\n  'site:jobs.ashbyhq.com react typescript remote',\n  'site:jobs.ashbyhq.com \"react native\" remote',\n  'site:jobs.lever.co \"full stack\" remote',\n  'site:jobs.lever.co react typescript remote',\n  'site:jobs.lever.co \"react native\" remote',\n  'site:job-boards.greenhouse.io \"full stack\" remote',\n  'site:job-boards.greenhouse.io react typescript remote',\n  'site:boards.greenhouse.io \"full stack\" remote',\n  'site:boards.greenhouse.io \"react native\" remote',\n  'site:jobs.ashbyhq.com remote APAC engineer typescript',\n  'site:jobs.lever.co remote Philippines developer',\n  // Startups\n  'site:jobs.ashbyhq.com \"founding engineer\" remote',\n  'site:jobs.ashbyhq.com \"seed\" startup \"full stack\" remote',\n  'site:jobs.ashbyhq.com \"Series A\" react engineer remote',\n  'site:jobs.ashbyhq.com \"Y Combinator\" engineer remote worldwide',\n  'site:jobs.lever.co startup \"early stage\" full stack remote',\n  'site:job-boards.greenhouse.io \"Series A\" \"full stack\" remote',\n  'site:jobs.ashbyhq.com \"product engineer\" typescript remote',\n  'site:jobs.ashbyhq.com remote \"anywhere in the world\" engineer',\n];\nreturn queries.map((q) => ({ json: { q } }));\n"
+      },
+      "id": "ae6362e8-958b-4710-8c8c-1fdda15efa0b",
+      "name": "Search Queries",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        224,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "MapSearch",
+        "operation": "search",
+        "query": "={{ $json.q }}",
+        "limit": 20,
+        "tbs": "qdr:w",
+        "requestOptions": {
+          "batching": {
+            "batch": {
+              "batchSize": 1,
+              "batchInterval": 1500
+            }
+          }
+        }
+      },
+      "id": "1c52cf2d-a6ee-45fa-afa1-1987c5994f32",
+      "name": "Search Jobs",
+      "type": "@mendable/n8n-nodes-firecrawl.firecrawl",
+      "typeVersion": 1,
+      "position": [
+        448,
+        0
+      ],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "YOUR_DATA_TABLE_ID"
+        },
+        "returnAll": true
+      },
+      "id": "2ecbbe76-dbd2-4d60-b532-cfd7f1cd523d",
+      "name": "Read Watchlist",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        672,
+        0
+      ],
+      "executeOnce": true,
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "jsCode": "// Turn search-result links into new companies for the Company Watchlist.\n// A company is added only when the job that surfaced it is a developer role in your stack.\nconst MAX_NEW = 25;   // most companies to add per run\n\n// The job title that surfaced the company must look like one of your roles...\nconst ROLE = /\\b(developer|engineer|programmer|dev)\\b/i;\nconst STACK = /full[- ]?stack|front[- ]?end|frontend|back[- ]?end|backend|react|node|typescript|javascript|next\\.?js|mobile|react native|expo|web|product engineer|software engineer|python|fastapi|founding engineer|ai engineer/i;\n// ...and not a role or stack you don't do.\nconst NOT_ROLE = /\\b(manager|director|head|vp|vice president|chief|sales|marketing|growth|recruit\\w*|interviewer|consultant|designer|intern(ship)?|support|qa|tester|security|data|devops|sre|cloud|cloudops|network|infrastructure|platform engineer|solutions|forward deployed|machine learning|ml|research (engineer|scientist)|embedded|firmware|hardware|program manager|analyst)\\b/i;\nconst OUT = /\\b(java(?!script)|golang|ruby|rails|php|laravel|angular|vue|flutter|swift|kotlin|rust|scala|elixir|salesforce|creatio|atlassian|sap|servicenow|wordpress|shopify)\\b|\\.net\\b|\\bc#|c\\+\\+/i;\nconst NOT_REMOTE = /\\b(hybrid|on-?site|in[- ]office)\\b/i;\n\n// Companies already on the watchlist (active or not), so nothing is added twice\nconst known = new Set();\nfor (const r of $input.all()) {\n  const j = r.json || {};\n  if (j.ats && j.slug) known.add(`${String(j.ats).toLowerCase()}|${String(j.slug).toLowerCase()}`);\n}\n\n// Collect every URL (and the title/snippet next to it) from the search results\nconst found = [];\nconst walk = (v, title, desc) => {\n  if (!v) return;\n  if (Array.isArray(v)) { v.forEach((x) => walk(x, title, desc)); return; }\n  if (typeof v === 'object') {\n    const t = v.title || v.metadata?.title || title;\n    const d = v.description || v.snippet || v.metadata?.description || desc;\n    if (typeof v.url === 'string') found.push({ url: v.url, title: t || '', desc: d || '' });\n    for (const k of Object.keys(v)) if (typeof v[k] === 'object') walk(v[k], t, d);\n  }\n};\n$('Search Jobs').all().forEach((s) => walk(s.json));\n\nconst parse = (url) => {\n  // Plain text matching (the n8n code sandbox has no URL helper)\n  const m = String(url).match(/^https?:\\/\\/([^\\/?#]+)(\\/[^?#]*)?(\\?[^#]*)?/i);\n  if (!m) return null;\n  const host = m[1].toLowerCase();\n  const seg = (m[2] || '').split('/').filter(Boolean);\n  const query = m[3] || '';\n  if (host === 'jobs.ashbyhq.com' && seg[0]) return { ats: 'ashby', slug: decodeURIComponent(seg[0]) };\n  if (host === 'jobs.lever.co' && seg[0]) return { ats: 'lever', slug: decodeURIComponent(seg[0]) };\n  if (/(^|\\.)greenhouse\\.io$/.test(host)) {\n    const forParam = (query.match(/[?&]for=([^&]+)/) || [])[1];\n    if (forParam) return { ats: 'greenhouse', slug: decodeURIComponent(forParam) };\n    if (seg[0] && seg[0] !== 'embed') return { ats: 'greenhouse', slug: decodeURIComponent(seg[0]) };\n  }\n  return null;\n};\n// The job title from a result like \"Senior Frontend Engineer @ Quo\", \"Acme - Senior Engineer\" or \"Job Application for X at Y\"\nconst jobTitle = (t) => String(t || '')\n  .replace(/^job application for\\s+/i, '')\n  .replace(/\\s+(@|at)\\s+[^@]+$/i, '')\n  .replace(/^[^-–|]{2,40}\\s[-–|]\\s/, (s) => (/(engineer|developer)/i.test(s) ? s : ''))\n  .trim();\nconst pretty = (slug) => slug.replace(/[-_.]+/g, ' ').replace(/\\b\\w/g, (c) => c.toUpperCase()).trim();\n\nconst today = new Date().toISOString().slice(0, 10);\nconst out = [];\nfor (const f of found) {\n  const p = parse(f.url);\n  if (!p || !/^[a-z0-9][a-z0-9._-]{1,60}$/i.test(p.slug)) continue;\n  const key = `${p.ats}|${p.slug.toLowerCase()}`;\n  if (known.has(key)) continue;\n  const title = jobTitle(f.title);\n  if (!ROLE.test(title) || !STACK.test(title) || NOT_ROLE.test(title) || OUT.test(title)) continue;\n  if (NOT_REMOTE.test(`${f.title} ${f.desc}`) && !/remote/i.test(`${f.title} ${f.desc}`)) continue;\n  known.add(key);\n  out.push({ json: {\n    company: pretty(p.slug), ats: p.ats, slug: p.slug, active: true,\n    notes: `Found by search ${today}: ${String(f.title).slice(0, 120)}`,\n  } });\n  if (out.length >= MAX_NEW) break;\n}\nreturn out;\n"
+      },
+      "id": "a53cbe35-8d02-4e5d-a9c9-c38cdc836ccb",
+      "name": "Find New Companies",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        896,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "dataTableId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "YOUR_DATA_TABLE_ID"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {
+            "active": false
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "company",
+              "displayName": "company",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "ats",
+              "displayName": "ats",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "slug",
+              "displayName": "slug",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "active",
+              "displayName": "active",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "boolean",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "notes",
+              "displayName": "notes",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "last_status",
+              "displayName": "last_status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "last_job_count",
+              "displayName": "last_job_count",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "last_checked",
+              "displayName": "last_checked",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "dateTime",
+              "readOnly": false,
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "id": "aae33158-9f23-4386-9192-4c8bedfe3fef",
+      "name": "Add to Watchlist",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        1120,
+        0
+      ]
+    }
+  ],
+  "connections": {
+    "Mondays 6:45 AM": {
+      "main": [
+        [
+          {
+            "node": "Search Queries",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Search Queries": {
+      "main": [
+        [
+          {
+            "node": "Search Jobs",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Search Jobs": {
+      "main": [
+        [
+          {
+            "node": "Read Watchlist",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Watchlist": {
+      "main": [
+        [
+          {
+            "node": "Find New Companies",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Find New Companies": {
+      "main": [
+        [
+          {
+            "node": "Add to Watchlist",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {}
+}
